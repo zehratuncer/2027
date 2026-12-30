@@ -17,12 +17,14 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 const TARGET_NEW_YEAR_2027 = new Date(2027, 0, 1, 0, 0, 0, 0).getTime();
 
 let overlayWindow = null;
+let menuHostWindow = null;
 let tray = null;
 let trackerProc = null;
 let midnightWatchdog = null;
 let isQuitting = false;
 let lastAppliedVisibility = null;
 let isOverlayInteractive = false;
+let isSnowmanMenuOpen = false;
 let celebrationForceShow = false;
 let realFinal10Dispatched = false;
 let realMidnightDispatched = false;
@@ -57,6 +59,7 @@ let latestWindowsPayload = {
   iconDrag: null,
   cursor: null,
   taskbar: null,
+  menuOpen: false,
   timestamp: 0
 };
 
@@ -310,7 +313,8 @@ function mapPhysicalFrameToOverlay(rawFrame) {
     ? {
         x: (rawFrame.cursor.x - physWork.x) * scaleX,
         y: (rawFrame.cursor.y - physWork.y) * scaleY,
-        down: Boolean(rawFrame.cursor.down)
+        down: Boolean(rawFrame.cursor.down),
+        rightDown: Boolean(rawFrame.cursor.rightDown)
       }
     : null;
 
@@ -366,7 +370,7 @@ function startWindowTracker() {
   const trackerArgs = [
     '--ignore-pid', String(process.pid),
     '--parent-pid', String(process.pid),
-    '--interval', '20'
+    '--interval', '16'
   ];
   const hwndStr = getOverlayHwndDecimal();
   if (hwndStr !== '0') {
@@ -407,6 +411,7 @@ function startWindowTracker() {
           iconDrag: mapped.iconDrag,
           cursor: mapped.cursor,
           taskbar: mapped.taskbar,
+          menuOpen: isSnowmanMenuOpen,
           timestamp: Date.now()
         };
 
@@ -463,6 +468,33 @@ function stopWindowTracker() {
   }
 }
 
+function getMenuHostWindow() {
+  if (menuHostWindow && !menuHostWindow.isDestroyed()) {
+    return menuHostWindow;
+  }
+  // Sağ tık menüsünü barındıran görünmez, ekran dışı yardımcı pencere:
+  // Böylece sağ tık menüsü açıldığında bile ana şeffaf overlay penceresi ASLA odaklanmaz!
+  menuHostWindow = new BrowserWindow({
+    x: -10000,
+    y: -10000,
+    width: 1,
+    height: 1,
+    show: false,
+    frame: false,
+    skipTaskbar: true,
+    focusable: true,
+    transparent: false,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false
+  });
+  menuHostWindow.on('closed', () => {
+    menuHostWindow = null;
+  });
+  return menuHostWindow;
+}
+
 function createOverlayWindow() {
   const metrics = getPrimaryMetrics();
   const { x, y, width, height } = metrics.overlayArea;
@@ -485,7 +517,7 @@ function createOverlayWindow() {
     maximizable: false,
     fullscreenable: false,
     skipTaskbar: true,
-    focusable: true,
+    focusable: false,
     alwaysOnTop: true,
     show: false,
     webPreferences: {
@@ -935,7 +967,22 @@ ipcMain.on('snowman:context-menu', (_event, info) => {
     }
   ]);
 
-  menu.popup({ window: overlayWindow });
+  isSnowmanMenuOpen = true;
+  latestWindowsPayload = { ...latestWindowsPayload, menuOpen: true };
+  broadcastWindows();
+
+  const hostWin = getMenuHostWindow();
+  menu.popup({
+    window: hostWin || overlayWindow,
+    callback: () => {
+      // Menü kapandıktan kısa süre sonra sürükleme kilidini aç (menü tıklaması altındaki öğeyi yakalamasın)
+      setTimeout(() => {
+        isSnowmanMenuOpen = false;
+        latestWindowsPayload = { ...latestWindowsPayload, menuOpen: false };
+        broadcastWindows();
+      }, 90);
+    }
+  });
 });
 
 app.whenReady().then(() => {
@@ -960,6 +1007,10 @@ app.on('before-quit', () => {
   isQuitting = true;
   if (midnightWatchdog) clearInterval(midnightWatchdog);
   stopWindowTracker();
+  if (menuHostWindow && !menuHostWindow.isDestroyed()) {
+    menuHostWindow.destroy();
+    menuHostWindow = null;
+  }
 });
 
 app.on('window-all-closed', () => {
