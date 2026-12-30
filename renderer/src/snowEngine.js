@@ -125,6 +125,7 @@
       this.width = options.width || window.innerWidth;
       this.height = options.height || window.innerHeight;
       this.onBottomLanding = options.onBottomLanding || null;
+      this.getBottomSurfaceY = options.getBottomSurfaceY || null;
 
       this.sprites = buildSnowSprites();
       this.flakes = [];
@@ -134,7 +135,7 @@
       this.activeWindows = [];
       this.activeIcons = [];
 
-      this.intensity = 'normal';
+      this.intensity = 'blizzard';
       this.paused = false;
       this.windowSnowEnabled = true;
 
@@ -589,10 +590,15 @@
 
         if (landed) continue;
 
-        // 3) Ekran altı
-        if (f.y > this.height + f.radius * 2) {
-          if (f.layer === 1 && this.onBottomLanding) {
-            this.onBottomLanding(f.x, f.radius);
+        // 3) Ekran altı kar birikintisi yüzeyine çarpıp canlı olarak biriksin
+        const bottomSurfaceY = this.getBottomSurfaceY
+          ? this.getBottomSurfaceY(f.x)
+          : this.height;
+
+        if (f.y >= bottomSurfaceY) {
+          if ((f.layer === 1 || f.layer === 2) && this.onBottomLanding) {
+            const weight = f.layer === 2 ? f.radius * 1.15 : f.radius;
+            this.onBottomLanding(f.x, weight);
           }
           this._respawnFlake(f);
         }
@@ -605,6 +611,18 @@
         p.vx *= Math.pow(0.45, clampedDt);
         p.x += (p.vx + Math.sin(this.time * 4 + p.wobblePhase) * 14) * clampedDt;
         p.y += p.vy * clampedDt;
+
+        const bottomSurfaceY = this.getBottomSurfaceY
+          ? this.getBottomSurfaceY(p.x)
+          : this.height;
+
+        if (p.y >= bottomSurfaceY) {
+          if (this.onBottomLanding) {
+            this.onBottomLanding(p.x, p.radius * 1.4);
+          }
+          this.shedParticles.splice(i, 1);
+          continue;
+        }
 
         if (p.life >= p.maxLife || p.y > this.height + 16) {
           this.shedParticles.splice(i, 1);

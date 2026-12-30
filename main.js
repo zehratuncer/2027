@@ -21,7 +21,7 @@ let lastAppliedVisibility = null;
 const appState = {
   visible: true,
   paused: false,
-  snowIntensity: 'normal', // 'light' | 'normal' | 'blizzard'
+  snowIntensity: 'blizzard', // Varsayılan: Tipi ('light' | 'normal' | 'blizzard')
   windowSnowEnabled: true,
   snowdriftEnabled: true,
   desktopOnlyMode: true, // Tam ekran/büyütülmüş pencerede gizlen, masaüstünde (Win+D) çalış

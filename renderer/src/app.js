@@ -12,7 +12,7 @@
   let state = {
     visible: true,
     paused: false,
-    snowIntensity: 'normal',
+    snowIntensity: 'blizzard',
     windowSnowEnabled: true,
     snowdriftEnabled: true,
     desktopOnlyMode: true,
@@ -46,6 +46,9 @@
   const snowEngine = new window.SnowEngine({
     width: viewport.width,
     height: viewport.height,
+    getBottomSurfaceY: (x) => (
+      state.snowdriftEnabled ? snowdriftAndMen.getForegroundSurfaceY(x) : viewport.height
+    ),
     onBottomLanding: (x, radius) => {
       snowdriftAndMen.addSnow(x, radius);
     }

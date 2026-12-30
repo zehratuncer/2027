@@ -1,6 +1,6 @@
 (() => {
   const DRIFT_BIN_SIZE = 6;
-  const MAX_EXTRA_ACCUM = 26;
+  const MAX_EXTRA_ACCUM = 68;
 
   class SnowdriftAndMen {
     constructor(options = {}) {
@@ -97,34 +97,46 @@
 
     _backHeightAt(x) {
       const t = x / Math.max(1, this.width);
-      // Kardan adamların arkasında nazikçe yükselen, orta ve en solda alçak kalan doğal tepeler
-      const leftMound = Math.exp(-Math.pow((t - 0.23) / 0.14, 2)) * 34;
-      const rightMound = Math.exp(-Math.pow((t - 0.81) / 0.16, 2)) * 38;
+      // Canlı birikinti yükseldikçe arka tepeler de uyumlu şekilde derinlik kazansın
+      const liveLift = this.getAverageExtraSnow() * 0.68;
+      const leftMound = Math.exp(-Math.pow((t - 0.23) / 0.14, 2)) * 28;
+      const rightMound = Math.exp(-Math.pow((t - 0.81) / 0.16, 2)) * 32;
       const rolling =
-        Math.sin(t * Math.PI * 3.2 + 0.6) * 9 +
-        Math.sin(t * Math.PI * 6.8 + 1.8) * 4;
-      return Math.max(24, 42 + leftMound + rightMound + rolling);
+        Math.sin(t * Math.PI * 3.2 + 0.6) * 8 +
+        Math.sin(t * Math.PI * 6.8 + 1.8) * 3.5;
+      return Math.max(18, 28 + liveLift + leftMound + rightMound + rolling);
     }
 
     _midHeightAt(x) {
       const t = x / Math.max(1, this.width);
-      const leftMound = Math.exp(-Math.pow((t - 0.23) / 0.11, 2)) * 24;
-      const rightMound = Math.exp(-Math.pow((t - 0.82) / 0.14, 2)) * 26;
+      const liveLift = this.getAverageExtraSnow() * 0.55;
+      const leftMound = Math.exp(-Math.pow((t - 0.23) / 0.11, 2)) * 18;
+      const rightMound = Math.exp(-Math.pow((t - 0.82) / 0.14, 2)) * 20;
       const wave =
-        Math.sin(t * Math.PI * 4.5 + 2.2) * 7 +
-        Math.sin(t * Math.PI * 9.2 + 0.4) * 3;
-      return Math.max(18, 30 + leftMound + rightMound + wave);
+        Math.sin(t * Math.PI * 4.5 + 2.2) * 5.5 +
+        Math.sin(t * Math.PI * 9.2 + 0.4) * 2.5;
+      return Math.max(12, 18 + liveLift + leftMound + rightMound + wave);
     }
 
     _foreBaseHeightAt(x) {
       const t = x / Math.max(1, this.width);
-      const leftPillow = Math.exp(-Math.pow((t - 0.22) / 0.10, 2)) * 15;
-      const rightPillow = Math.exp(-Math.pow((t - 0.82) / 0.13, 2)) * 18;
-      const centerDip = Math.exp(-Math.pow((t - 0.50) / 0.18, 2)) * -5;
+      // Başlangıçta ince doğal taban; kar yağdıkça canlı olarak gözle görülür şekilde büyür!
+      const leftPillow = Math.exp(-Math.pow((t - 0.22) / 0.10, 2)) * 9;
+      const rightPillow = Math.exp(-Math.pow((t - 0.82) / 0.13, 2)) * 11;
       const wave =
-        Math.sin(t * Math.PI * 5.0 + 0.9) * 5.5 +
-        Math.sin(t * Math.PI * 11.0 + 2.5) * 2.2;
-      return Math.max(12, 22 + leftPillow + rightPillow + centerDip + wave);
+        Math.sin(t * Math.PI * 5.0 + 0.9) * 3.5 +
+        Math.sin(t * Math.PI * 11.0 + 2.5) * 1.5;
+      return Math.max(7, 11 + leftPillow + rightPillow + wave);
+    }
+
+    getAverageExtraSnow() {
+      const extra = this.extraDrift;
+      if (!extra || extra.length === 0) return 0;
+      let sum = 0;
+      for (let i = 0; i < extra.length; i += 4) {
+        sum += extra[i];
+      }
+      return sum / Math.max(1, Math.ceil(extra.length / 4));
     }
 
     _rebuildDrifts() {
@@ -162,15 +174,20 @@
       const bin = Math.floor(hitX / DRIFT_BIN_SIZE);
       if (bin < 0 || bin >= this.extraDrift.length) return;
 
-      const amount = (0.12 + radius * 0.045);
-      const kernel = [0.18, 0.55, 1.0, 0.55, 0.18];
-      for (let k = -2; k <= 2; k++) {
+      // Gözle görülür canlı büyüme: geniş yumuşak kar yastığı dağılımı
+      const amount = 0.55 + radius * 0.24;
+      const kernel = [0.10, 0.28, 0.58, 0.86, 1.0, 0.86, 0.58, 0.28, 0.10];
+      const half = 4;
+      for (let k = -half; k <= half; k++) {
         const idx = bin + k;
         if (idx < 0 || idx >= this.extraDrift.length) continue;
-        const room = Math.max(0.08, 1 - this.extraDrift[idx] / MAX_EXTRA_ACCUM);
+        // Sol masaüstü simge bölgesinde aşırı yükselmemesi için hafif sınır, sağ/ortada dolgun tepecikler
+        const xFrac = (idx * DRIFT_BIN_SIZE) / Math.max(1, this.width);
+        const localMax = xFrac < 0.14 ? MAX_EXTRA_ACCUM * 0.62 : MAX_EXTRA_ACCUM;
+        const room = Math.max(0.06, 1 - this.extraDrift[idx] / localMax);
         this.extraDrift[idx] = Math.min(
-          MAX_EXTRA_ACCUM,
-          this.extraDrift[idx] + amount * kernel[k + 2] * room
+          localMax,
+          this.extraDrift[idx] + amount * kernel[k + half] * room
         );
       }
     }
@@ -188,14 +205,16 @@
       const clampedDt = Math.min(dt, 0.05);
       this.time += clampedDt;
 
-      // Yumuşak kar akışı (sivrilmeleri düzleştirir)
+      // Yumuşak doğal kar tepesi eğimi (sivrilmeleri pürüzsüz tepelere dönüştürür)
       const extra = this.extraDrift;
-      for (let i = 0; i < extra.length - 1; i++) {
-        const diff = extra[i] - extra[i + 1];
-        if (Math.abs(diff) > 0.7) {
-          const transfer = diff * 0.06;
-          extra[i] -= transfer;
-          extra[i + 1] += transfer;
+      for (let pass = 0; pass < 2; pass++) {
+        for (let i = 0; i < extra.length - 1; i++) {
+          const diff = extra[i] - extra[i + 1];
+          if (Math.abs(diff) > 0.55) {
+            const transfer = diff * 0.12;
+            extra[i] -= transfer;
+            extra[i + 1] += transfer;
+          }
         }
       }
     }
