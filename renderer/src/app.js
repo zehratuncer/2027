@@ -53,6 +53,11 @@
     width: viewport.width,
     height: viewport.height,
     audio: fireworkAudio,
+    onLayoutChange: (cdLayout) => {
+      if (window.winterAPI && window.winterAPI.saveLayout) {
+        window.winterAPI.saveLayout({ countdown: cdLayout });
+      }
+    },
     onMidnightReached: () => {
       fireworks.start();
       if (window.winterAPI && window.winterAPI.notifyCelebrationState) {
@@ -72,6 +77,11 @@
     height: viewport.height,
     onSnowmanCreated: () => {
       showToast('⛄ Yeni bir kardan adam oluşturuldu! İstediğiniz yere sürükleyebilirsiniz.');
+    },
+    onLayoutChange: (smLayout) => {
+      if (window.winterAPI && window.winterAPI.saveLayout) {
+        window.winterAPI.saveLayout({ snowmen: smLayout });
+      }
     }
   });
 
@@ -458,6 +468,14 @@
       ]);
 
       state = { ...state, ...initial.state };
+      if (initial.layout) {
+        if (initial.layout.countdown) {
+          countdown.applySavedLayout(initial.layout.countdown);
+        }
+        if (initial.layout.snowmen) {
+          snowdriftAndMen.applySavedSnowmen(initial.layout.snowmen);
+        }
+      }
       trackerData = initialWindows || trackerData;
       snowEngine.updateSceneTargets(trackerData.windows, trackerData.icons, trackerData.iconDrag, performance.now());
       applyState();
@@ -496,6 +514,12 @@
           applyState();
         } else if (action.type === 'test-final10') {
           countdown.startTestFinal10();
+          applyState();
+        } else if (action.type === 'real-final10') {
+          countdown.triggerRealFinal10();
+          applyState();
+        } else if (action.type === 'real-midnight') {
+          countdown.triggerRealMidnight();
           applyState();
         } else if (action.type === 'stop-celebration') {
           countdown.stopCelebration();

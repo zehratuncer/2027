@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
-const { app, BrowserWindow, Tray, Menu, screen, ipcMain, nativeImage } = require('electron');
+const { app, BrowserWindow, Tray, Menu, screen, ipcMain, nativeImage, powerMonitor } = require('electron');
 
 // Tek örnek (single-instance) kilidi: overlay birden fazla kez açılmasın
 const gotTheLock = app.requestSingleInstanceLock();
@@ -13,24 +13,37 @@ if (!gotTheLock) {
 app.commandLine.appendSwitch('enable-transparent-visuals');
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
+// 1 Ocak 2027 00:00:00 (yerel sistem saati)
+const TARGET_NEW_YEAR_2027 = new Date(2027, 0, 1, 0, 0, 0, 0).getTime();
+
 let overlayWindow = null;
 let tray = null;
 let trackerProc = null;
+let midnightWatchdog = null;
 let isQuitting = false;
 let lastAppliedVisibility = null;
 let isOverlayInteractive = false;
 let celebrationForceShow = false;
+let realFinal10Dispatched = false;
+let realMidnightDispatched = false;
+let saveTimer = null;
 
-const appState = {
+const DEFAULT_STATE = {
   visible: true,
   paused: false,
   snowIntensity: 'blizzard', // Varsayılan: Tipi ('light' | 'normal' | 'blizzard')
   windowSnowEnabled: true,
   snowdriftEnabled: true,
-  desktopOnlyMode: true, // Tam ekran/büyütülmüş pencerede gizlen, masaüstünde (Win+D) çalış
+  desktopOnlyMode: true,
   countdownVisible: true,
   soundEnabled: true,
   showTrackerPreview: false
+};
+
+let appState = { ...DEFAULT_STATE };
+let savedLayout = {
+  countdown: null, // { xFrac, yFrac, scale }
+  snowmen: null    // [{ key, xFrac, yFrac, sizeScale, grounded }]
 };
 
 let latestWindowsPayload = {
@@ -45,13 +58,99 @@ let latestWindowsPayload = {
   timestamp: 0
 };
 
+function getSettingsPath() {
+  return path.join(app.getPath('userData'), 'settings.json');
+}
+
+function loadPersistedSettings() {
+  try {
+    const file = getSettingsPath();
+    if (!fs.existsSync(file)) return;
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (raw && typeof raw === 'object') {
+      if (raw.state && typeof raw.state === 'object') {
+        appState = {
+          ...DEFAULT_STATE,
+          snowIntensity: ['light', 'normal', 'blizzard'].includes(raw.state.snowIntensity)
+            ? raw.state.snowIntensity
+            : DEFAULT_STATE.snowIntensity,
+          windowSnowEnabled: typeof raw.state.windowSnowEnabled === 'boolean' ? raw.state.windowSnowEnabled : DEFAULT_STATE.windowSnowEnabled,
+          snowdriftEnabled: typeof raw.state.snowdriftEnabled === 'boolean' ? raw.state.snowdriftEnabled : DEFAULT_STATE.snowdriftEnabled,
+          desktopOnlyMode: typeof raw.state.desktopOnlyMode === 'boolean' ? raw.state.desktopOnlyMode : DEFAULT_STATE.desktopOnlyMode,
+          countdownVisible: typeof raw.state.countdownVisible === 'boolean' ? raw.state.countdownVisible : DEFAULT_STATE.countdownVisible,
+          soundEnabled: typeof raw.state.soundEnabled === 'boolean' ? raw.state.soundEnabled : DEFAULT_STATE.soundEnabled
+        };
+      }
+      if (raw.layout && typeof raw.layout === 'object') {
+        savedLayout = {
+          countdown: raw.layout.countdown || null,
+          snowmen: Array.isArray(raw.layout.snowmen) ? raw.layout.snowmen : null
+        };
+      }
+    }
+  } catch (err) {
+    console.warn('[Settings] Okuma hatası, varsayılanlar kullanılıyor:', err.message);
+  }
+}
+
+function scheduleSaveSettings() {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    try {
+      const file = getSettingsPath();
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const data = {
+        state: {
+          snowIntensity: appState.snowIntensity,
+          windowSnowEnabled: appState.windowSnowEnabled,
+          snowdriftEnabled: appState.snowdriftEnabled,
+          desktopOnlyMode: appState.desktopOnlyMode,
+          countdownVisible: appState.countdownVisible,
+          soundEnabled: appState.soundEnabled
+        },
+        layout: savedLayout
+      };
+      fs.writeFileSync(file, JSON.stringify(data, null, 2), 'utf8');
+    } catch (err) {
+      console.warn('[Settings] Kaydetme hatası:', err.message);
+    }
+  }, 220);
+}
+
+function getAutoStartEnabled() {
+  try {
+    const info = app.getLoginItemSettings({
+      path: process.execPath,
+      args: [__dirname]
+    });
+    return Boolean(info.openAtLogin);
+  } catch {
+    return false;
+  }
+}
+
+function setAutoStartEnabled(enabled) {
+  try {
+    app.setLoginItemSettings({
+      openAtLogin: Boolean(enabled),
+      openAsHidden: true,
+      path: process.execPath,
+      args: [__dirname]
+    });
+    return true;
+  } catch (err) {
+    console.error('[AutoStart] Ayarlanamadı:', err.message);
+    return false;
+  }
+}
+
 function getPrimaryMetrics() {
   const display = screen.getPrimaryDisplay();
   const bounds = display.bounds;
   const rawWork = display.workArea;
 
-  // Görev çubuğu otomatik gizli kullanılıyorsa (workArea ekranın en altına kadar iniyorsa),
-  // Windows'un görev çubuğunu açabilmesi için en altta 4px tetikleme boşluğu bırak!
+  // Görev çubuğu otomatik gizli kullanılıyorsa Windows'un görev çubuğunu açabilmesi için en altta 4px boşluk bırak
   const isAutoHideTaskbar = rawWork.y + rawWork.height >= bounds.y + bounds.height - 4;
   const overlayArea = {
     x: rawWork.x,
@@ -93,7 +192,6 @@ function syncOverlayVisibility(forceReassert = false) {
       overlayWindow.restore();
     }
     overlayWindow.showInactive();
-    // 'floating' seviyesi açık pencerelerin üstünde kalırken gizli Windows görev çubuğunun üstten açılmasına izin verir
     overlayWindow.setAlwaysOnTop(true, 'floating');
   } else {
     isOverlayInteractive = false;
@@ -122,11 +220,48 @@ function syncOverlayBounds() {
   overlayWindow.webContents.send('display:metrics', metrics);
 }
 
+// Ana süreç (Node.js) 1 Ocak 2027 gece yarısı bekçisi:
+// Pencere gizli veya uyku modundan uyanmış olsa bile 23:59:50 -> 00:00:00 anını %100 kesinlikle tetikler!
+function checkMidnightWatchdog() {
+  if (isQuitting || !overlayWindow || overlayWindow.isDestroyed()) return;
+
+  const now = Date.now();
+  const diffMs = TARGET_NEW_YEAR_2027 - now;
+
+  // 1) 2026-12-31 23:59:49.6 - 23:59:59.9: Son 10 saniye geri sayımını zorla öne getir ve başlat!
+  if (!realFinal10Dispatched && diffMs <= 10_400 && diffMs > 0) {
+    realFinal10Dispatched = true;
+    appState.visible = true;
+    celebrationForceShow = true;
+    syncOverlayVisibility(true);
+    broadcastState();
+    overlayWindow.webContents.send('app:action', { type: 'real-final10' });
+    return;
+  }
+
+  // 2) 2027-01-01 00:00:00 (ve ilk 30 dakika içinde uyku modundan uyanılsa dahi): Havai fişek + 2027 şovu!
+  if (!realMidnightDispatched && diffMs <= 0 && diffMs > -30 * 60 * 1000) {
+    realMidnightDispatched = true;
+    realFinal10Dispatched = true;
+    appState.visible = true;
+    celebrationForceShow = true;
+    syncOverlayVisibility(true);
+    broadcastState();
+    overlayWindow.webContents.send('app:action', { type: 'real-midnight' });
+  }
+}
+
+function startMidnightWatchdog() {
+  if (midnightWatchdog) clearInterval(midnightWatchdog);
+  midnightWatchdog = setInterval(checkMidnightWatchdog, 200);
+  checkMidnightWatchdog();
+}
+
 function mapPhysicalFrameToOverlay(rawFrame) {
   const metrics = getPrimaryMetrics();
   const physWork = rawFrame.workArea;
   if (!physWork || physWork.w <= 0 || physWork.h <= 0) {
-    return { windows: [], icons: [] };
+    return { windows: [], icons: [], iconDrag: null, cursor: null, taskbar: null };
   }
 
   const scaleX = metrics.workArea.width / physWork.w;
@@ -186,6 +321,8 @@ function mapPhysicalFrameToOverlay(rawFrame) {
 }
 
 function startWindowTracker() {
+  if (trackerProc && !trackerProc.killed) return;
+
   const exePath = path.join(__dirname, 'tracker', 'bin', 'Release', 'net10.0-windows', 'WindowTracker.exe');
   if (!fs.existsSync(exePath)) {
     console.error('[WindowTracker] Derlenmiş EXE bulunamadı:', exePath);
@@ -195,6 +332,9 @@ function startWindowTracker() {
       hasFullscreenOrMaximized: false,
       windows: [],
       icons: [],
+      iconDrag: null,
+      cursor: null,
+      taskbar: null,
       timestamp: Date.now()
     };
     broadcastWindows();
@@ -245,7 +385,6 @@ function startWindowTracker() {
         const transitionedToDesktop = !prevDesktopMode && latestWindowsPayload.desktopMode;
         syncOverlayVisibility(transitionedToDesktop);
 
-        // Win+D geçiş animasyonundan sonra overlay'in kesinlikle masaüstü üstünde kalmasını garanti et
         if (transitionedToDesktop && shouldOverlayBeShown()) {
           setTimeout(() => syncOverlayVisibility(true), 220);
         }
@@ -270,6 +409,9 @@ function startWindowTracker() {
       hasFullscreenOrMaximized: false,
       windows: [],
       icons: [],
+      iconDrag: null,
+      cursor: null,
+      taskbar: null,
       timestamp: Date.now()
     };
     broadcastWindows();
@@ -302,9 +444,12 @@ function createOverlayWindow() {
     y,
     width,
     height,
+    title: '',
     transparent: true,
     backgroundColor: '#00000000',
     frame: false,
+    thickFrame: false,
+    autoHideMenuBar: true,
     hasShadow: false,
     resizable: false,
     movable: false,
@@ -312,7 +457,7 @@ function createOverlayWindow() {
     maximizable: false,
     fullscreenable: false,
     skipTaskbar: true,
-    focusable: true,
+    focusable: false,
     alwaysOnTop: true,
     show: false,
     webPreferences: {
@@ -323,6 +468,7 @@ function createOverlayWindow() {
     }
   });
 
+  overlayWindow.setMenu(null);
   overlayWindow.setIgnoreMouseEvents(true, { forward: true });
   overlayWindow.setAlwaysOnTop(true, 'floating');
 
@@ -333,9 +479,9 @@ function createOverlayWindow() {
     broadcastState();
     broadcastWindows();
     overlayWindow.webContents.send('display:metrics', getPrimaryMetrics());
+    startMidnightWatchdog();
   });
 
-  // Win+D basıldığında Windows overlay'i küçültmeye çalışırsa anında geri getir
   overlayWindow.on('minimize', () => {
     if (shouldOverlayBeShown()) {
       setTimeout(() => syncOverlayVisibility(true), 60);
@@ -350,7 +496,7 @@ function createOverlayWindow() {
 function buildTrayMenu() {
   return Menu.buildFromTemplate([
     {
-      label: '❄ 2027 Kış Masaüstü (Faz 5)',
+      label: '❄ 2027 Kış Masaüstü v1.0',
       enabled: false
     },
     { type: 'separator' },
@@ -372,6 +518,7 @@ function buildTrayMenu() {
         appState.desktopOnlyMode = item.checked;
         syncOverlayVisibility(true);
         broadcastState();
+        scheduleSaveSettings();
       }
     },
     {
@@ -393,6 +540,7 @@ function buildTrayMenu() {
           click: () => {
             appState.snowIntensity = 'light';
             broadcastState();
+            scheduleSaveSettings();
           }
         },
         {
@@ -402,6 +550,7 @@ function buildTrayMenu() {
           click: () => {
             appState.snowIntensity = 'normal';
             broadcastState();
+            scheduleSaveSettings();
           }
         },
         {
@@ -411,6 +560,7 @@ function buildTrayMenu() {
           click: () => {
             appState.snowIntensity = 'blizzard';
             broadcastState();
+            scheduleSaveSettings();
           }
         }
       ]
@@ -422,6 +572,7 @@ function buildTrayMenu() {
       click: (item) => {
         appState.windowSnowEnabled = item.checked;
         broadcastState();
+        scheduleSaveSettings();
       }
     },
     {
@@ -431,6 +582,7 @@ function buildTrayMenu() {
       click: (item) => {
         appState.snowdriftEnabled = item.checked;
         broadcastState();
+        scheduleSaveSettings();
       }
     },
     {
@@ -440,6 +592,7 @@ function buildTrayMenu() {
       click: (item) => {
         appState.countdownVisible = item.checked;
         broadcastState();
+        scheduleSaveSettings();
       }
     },
     {
@@ -449,8 +602,10 @@ function buildTrayMenu() {
       click: (item) => {
         appState.soundEnabled = item.checked;
         broadcastState();
+        scheduleSaveSettings();
       }
     },
+    { type: 'separator' },
     {
       label: 'Biriken Karları Temizle',
       click: () => {
@@ -462,6 +617,8 @@ function buildTrayMenu() {
     {
       label: 'Kardan Adamları Başlangıç Konumuna Al',
       click: () => {
+        savedLayout.snowmen = null;
+        scheduleSaveSettings();
         if (overlayWindow && !overlayWindow.isDestroyed()) {
           overlayWindow.webContents.send('app:action', { type: 'reset-snowmen' });
         }
@@ -470,21 +627,14 @@ function buildTrayMenu() {
     {
       label: 'Sayacı Ortala ve Sıfırla',
       click: () => {
+        savedLayout.countdown = null;
+        scheduleSaveSettings();
         if (overlayWindow && !overlayWindow.isDestroyed()) {
           overlayWindow.webContents.send('app:action', { type: 'reset-countdown' });
         }
       }
     },
     { type: 'separator' },
-    {
-      label: 'Pencere ve Simge Çizgilerini Göster (Debug)',
-      type: 'checkbox',
-      checked: appState.showTrackerPreview,
-      click: (item) => {
-        appState.showTrackerPreview = item.checked;
-        broadcastState();
-      }
-    },
     {
       label: '🎆 2027 Kutlamasını Test Et (Havai Fişek)',
       click: () => {
@@ -517,6 +667,25 @@ function buildTrayMenu() {
     },
     { type: 'separator' },
     {
+      label: 'Windows Açılışında Otomatik Başlat',
+      type: 'checkbox',
+      checked: getAutoStartEnabled(),
+      click: (item) => {
+        setAutoStartEnabled(item.checked);
+        tray.setContextMenu(buildTrayMenu());
+      }
+    },
+    {
+      label: 'Pencere ve Simge Çizgilerini Göster (Debug)',
+      type: 'checkbox',
+      checked: appState.showTrackerPreview,
+      click: (item) => {
+        appState.showTrackerPreview = item.checked;
+        broadcastState();
+      }
+    },
+    { type: 'separator' },
+    {
       label: 'Çıkış',
       click: () => {
         app.quit();
@@ -542,12 +711,12 @@ function createTray() {
 
 ipcMain.handle('state:get', () => ({
   state: { ...appState },
+  layout: savedLayout,
   metrics: getPrimaryMetrics()
 }));
 
 ipcMain.handle('windows:get', () => latestWindowsPayload);
 
-// Fare kardan adam, kar topu veya alt kar birikintisinin üstündeyken etkileşimi aç; diğer yerlerde tıklama geçir
 ipcMain.on('overlay:set-interactive', (_event, interactive) => {
   if (!overlayWindow || overlayWindow.isDestroyed()) return;
   const next = Boolean(interactive) && shouldOverlayBeShown();
@@ -565,7 +734,19 @@ ipcMain.on('celebration:state', (_event, active) => {
   syncOverlayVisibility(true);
 });
 
+ipcMain.on('layout:save', (_event, patch) => {
+  if (!patch || typeof patch !== 'object') return;
+  if (patch.countdown) {
+    savedLayout.countdown = patch.countdown;
+  }
+  if (Array.isArray(patch.snowmen)) {
+    savedLayout.snowmen = patch.snowmen;
+  }
+  scheduleSaveSettings();
+});
+
 app.whenReady().then(() => {
+  loadPersistedSettings();
   createOverlayWindow();
   createTray();
   startWindowTracker();
@@ -573,15 +754,24 @@ app.whenReady().then(() => {
   screen.on('display-metrics-changed', () => {
     syncOverlayBounds();
   });
+
+  // Bilgisayar uyku modundan uyandığında saat bekçisini ve pencere takipçisini anında tazele
+  powerMonitor.on('resume', () => {
+    syncOverlayBounds();
+    startWindowTracker();
+    checkMidnightWatchdog();
+  });
 });
 
 app.on('before-quit', () => {
   isQuitting = true;
+  if (midnightWatchdog) clearInterval(midnightWatchdog);
   stopWindowTracker();
 });
 
 app.on('window-all-closed', () => {
   isQuitting = true;
+  if (midnightWatchdog) clearInterval(midnightWatchdog);
   stopWindowTracker();
   app.quit();
 });

@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('winterAPI', {
   getTrackedWindows: () => ipcRenderer.invoke('windows:get'),
   setInteractive: (interactive) => ipcRenderer.send('overlay:set-interactive', Boolean(interactive)),
   notifyCelebrationState: (active) => ipcRenderer.send('celebration:state', Boolean(active)),
+  saveLayout: (patch) => ipcRenderer.send('layout:save', patch),
   onStateChange: (callback) => {
     const handler = (_event, state) => callback(state);
     ipcRenderer.on('state:update', handler);
