@@ -34,6 +34,7 @@ const DEFAULT_STATE = {
   snowIntensity: 'blizzard', // Varsayılan: Tipi ('light' | 'normal' | 'blizzard')
   windowSnowEnabled: true,
   snowdriftEnabled: true,
+  snowmanWalkEnabled: true,
   desktopOnlyMode: true,
   countdownVisible: true,
   soundEnabled: true,
@@ -76,6 +77,7 @@ function loadPersistedSettings() {
             : DEFAULT_STATE.snowIntensity,
           windowSnowEnabled: typeof raw.state.windowSnowEnabled === 'boolean' ? raw.state.windowSnowEnabled : DEFAULT_STATE.windowSnowEnabled,
           snowdriftEnabled: typeof raw.state.snowdriftEnabled === 'boolean' ? raw.state.snowdriftEnabled : DEFAULT_STATE.snowdriftEnabled,
+          snowmanWalkEnabled: typeof raw.state.snowmanWalkEnabled === 'boolean' ? raw.state.snowmanWalkEnabled : DEFAULT_STATE.snowmanWalkEnabled,
           desktopOnlyMode: typeof raw.state.desktopOnlyMode === 'boolean' ? raw.state.desktopOnlyMode : DEFAULT_STATE.desktopOnlyMode,
           countdownVisible: typeof raw.state.countdownVisible === 'boolean' ? raw.state.countdownVisible : DEFAULT_STATE.countdownVisible,
           soundEnabled: typeof raw.state.soundEnabled === 'boolean' ? raw.state.soundEnabled : DEFAULT_STATE.soundEnabled
@@ -105,6 +107,7 @@ function scheduleSaveSettings() {
           snowIntensity: appState.snowIntensity,
           windowSnowEnabled: appState.windowSnowEnabled,
           snowdriftEnabled: appState.snowdriftEnabled,
+          snowmanWalkEnabled: appState.snowmanWalkEnabled,
           desktopOnlyMode: appState.desktopOnlyMode,
           countdownVisible: appState.countdownVisible,
           soundEnabled: appState.soundEnabled
@@ -608,6 +611,16 @@ function buildTrayMenu() {
       }
     },
     {
+      label: 'Kardan Adam Gezinmesi (Paytak Yürüme)',
+      type: 'checkbox',
+      checked: appState.snowmanWalkEnabled,
+      click: (item) => {
+        appState.snowmanWalkEnabled = item.checked;
+        broadcastState();
+        scheduleSaveSettings();
+      }
+    },
+    {
       label: '2027 Geri Sayım Sayacı',
       type: 'checkbox',
       checked: appState.countdownVisible,
@@ -828,6 +841,16 @@ ipcMain.on('snowman:context-menu', (_event, info) => {
         {
           label: '😄 Mutlu Zıplama!',
           click: () => sendSnowmanAction('hop')
+        },
+        {
+          label: '🚶 Şimdi Paytak Yürü!',
+          click: () => sendSnowmanAction('walk-now')
+        },
+        {
+          label: '🚶 Bu Kardan Adam Gezinebilsin',
+          type: 'checkbox',
+          checked: info.canWalk !== false,
+          click: () => sendSnowmanAction('toggle-walk')
         },
         {
           label: '💃 Kar Dansı',

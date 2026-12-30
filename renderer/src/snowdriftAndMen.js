@@ -51,6 +51,7 @@
       this.hoverState = null; // { type: 'snowman'|'snowball'|'drift', item }
       this.cursorPos = { x: -9999, y: -9999 };
       this.partyDanceAll = false; // 2027 havai fişek kutlamasında tüm kardan adamlar neşeyle dans eder!
+      this.walkEnabled = true;    // Paytak paytak yürüme & selamlaşma özelliği
 
       this._loadCatalogImages();
       this._rebuildDrifts();
@@ -95,6 +96,16 @@
         popAnim,
         // Canlı animasyon durumları
         dancing: false,
+        canWalk: true,
+        walkState: 'idle', // 'idle' | 'walking' | 'greeting'
+        walkTargetX: null,
+        walkSpeed: 34 + Math.random() * 14,
+        walkPhase: Math.random() * Math.PI * 2,
+        walkStepAcc: 0,
+        nextWalkTimer: 4.5 + Math.random() * 7.5,
+        greetTimer: 0,
+        greetDir: 0,
+        greetCooldown: 0,
         hopAnim: 0,      // 1 -> 0 mutlu zıplama
         shiverAnim: 0,   // 1 -> 0 üşüme titremesi
         wobbleAnim: 0,   // 1 -> 0 kartopu çarpma tepkisi
@@ -103,6 +114,54 @@
         blinkProgress: 0,
         nextAutoShiver: 18 + Math.random() * 26
       };
+    }
+
+    setWalkEnabled(enabled) {
+      this.walkEnabled = Boolean(enabled);
+      if (!this.walkEnabled) {
+        for (const sm of this.snowmen) {
+          if (sm.walkState === 'walking') {
+            sm.walkState = 'idle';
+            sm.walkTargetX = null;
+          }
+        }
+      }
+    }
+
+    _pickWalkTargetX(sm) {
+      // Sol masaüstü simge sütunlarına taşmadan kar birikintisi üzerinde gezinme hedefi seç
+      const minX = Math.max(120, this.width * 0.14);
+      const maxX = Math.min(this.width - 70, this.width * 0.92);
+      const dist = 90 + Math.random() * 190;
+      let dir = Math.random() < 0.5 ? -1 : 1;
+      if (sm.x - minX < 110) dir = 1;
+      else if (maxX - sm.x < 110) dir = -1;
+      return Math.max(minX, Math.min(maxX, sm.x + dir * dist));
+    }
+
+    _triggerGreetingPair(smA, smB) {
+      const dirA = smB.x >= smA.x ? 1 : -1;
+      smA.walkState = 'greeting';
+      smA.walkTargetX = null;
+      smA.greetTimer = 1.75;
+      smA.greetDir = dirA;
+      smA.greetCooldown = 18;
+      smA.hopAnim = Math.max(smA.hopAnim, 0.72);
+      smA.blinkProgress = 1.0;
+
+      smB.walkState = 'greeting';
+      smB.walkTargetX = null;
+      smB.greetTimer = 1.75;
+      smB.greetDir = -dirA;
+      smB.greetCooldown = 18;
+      smB.hopAnim = Math.max(smB.hopAnim, 0.72);
+      smB.blinkProgress = 1.0;
+
+      const boxA = this._getSnowmanBox(smA);
+      const boxB = this._getSnowmanBox(smB);
+      const midX = (boxA.anchorX + boxB.anchorX) * 0.5;
+      const midY = Math.min(boxA.anchorY - boxA.h * 0.65, boxB.anchorY - boxB.h * 0.65);
+      this._spawnMagicBurst(midX, midY, 18);
     }
 
     setPartyDanceMode(active) {
@@ -164,6 +223,26 @@
       if (cmd === 'hop') {
         this.triggerSnowmanHop(id);
         return 'animated';
+      }
+
+      if (cmd === 'walk-now') {
+        sm.grounded = true;
+        sm.canWalk = true;
+        sm.dancing = false;
+        sm.walkState = 'walking';
+        sm.walkTargetX = this._pickWalkTargetX(sm);
+        sm.nextWalkTimer = 0;
+        return 'walk-now';
+      }
+
+      if (cmd === 'toggle-walk') {
+        sm.canWalk = !sm.canWalk;
+        if (!sm.canWalk && sm.walkState === 'walking') {
+          sm.walkState = 'idle';
+          sm.walkTargetX = null;
+        }
+        this._notifyLayoutChange();
+        return sm.canWalk ? 'walk-on' : 'walk-off';
       }
 
       if (cmd === 'toggle-dance') {
@@ -242,6 +321,7 @@
         const scale = Math.max(0.52, Math.min(1.55, Number(item.sizeScale) || 1.0));
         const sm = this._makeSnowman(item.key, x, y, scale, grounded);
         sm.dancing = Boolean(item.dancing);
+        sm.canWalk = item.canWalk !== false;
         restored.push(sm);
       }
       if (restored.length > 0) {
@@ -256,7 +336,8 @@
         yFrac: Number((sm.y / Math.max(1, this.height)).toFixed(4)),
         sizeScale: Number(sm.sizeScale.toFixed(3)),
         grounded: Boolean(sm.grounded),
-        dancing: Boolean(sm.dancing)
+        dancing: Boolean(sm.dancing),
+        canWalk: sm.canWalk !== false
       }));
     }
 
@@ -635,8 +716,18 @@
         if (Math.abs(sm.y - groundAnchor) <= 46 || sm.y >= groundAnchor - 10) {
           sm.grounded = true;
           sm.y = groundAnchor;
+          // Bir kardan adamı diğerinin yanına bırakırsanız hemen birbirlerine selam versinler!
+          for (const other of this.snowmen) {
+            if (other === sm || !other.grounded) continue;
+            if (Math.abs(other.x - sm.x) <= 155 && sm.greetCooldown <= 0 && other.greetCooldown <= 0) {
+              this._triggerGreetingPair(sm, other);
+              break;
+            }
+          }
         } else {
           sm.grounded = false;
+          sm.walkState = 'idle';
+          sm.walkTargetX = null;
         }
         this._notifyLayoutChange();
       } else if (ds.type === 'snowball') {
@@ -819,6 +910,75 @@
         }
         if (sm.wobbleAnim > 0) {
           sm.wobbleAnim = Math.max(0, sm.wobbleAnim - clampedDt * 1.6);
+        }
+        if (sm.greetCooldown > 0) {
+          sm.greetCooldown = Math.max(0, sm.greetCooldown - clampedDt);
+        }
+
+        // Paytak paytak yürüme (Waddle Walk) ve karşılaşma/selamlaşma mantığı
+        const isHeldNow = this.dragState && this.dragState.item === sm;
+        const busyDancing = sm.dancing || this.partyDanceAll;
+
+        if (isHeldNow || !sm.grounded || busyDancing) {
+          if (sm.walkState === 'walking') {
+            sm.walkState = 'idle';
+            sm.walkTargetX = null;
+          }
+        } else if (sm.walkState === 'greeting') {
+          sm.greetTimer -= clampedDt;
+          if (sm.greetTimer <= 0) {
+            sm.walkState = 'idle';
+            sm.greetDir = 0;
+            sm.nextWalkTimer = 6 + Math.random() * 10;
+          }
+        } else if (this.walkEnabled && sm.canWalk) {
+          if (sm.walkState === 'walking' && sm.walkTargetX !== null) {
+            const diffX = sm.walkTargetX - sm.x;
+            const stepDist = sm.walkSpeed * clampedDt;
+
+            if (Math.abs(diffX) <= stepDist + 2) {
+              sm.x = sm.walkTargetX;
+              sm.walkState = 'idle';
+              sm.walkTargetX = null;
+              sm.nextWalkTimer = 7 + Math.random() * 11;
+            } else {
+              const dir = Math.sign(diffX);
+              sm.x += dir * stepDist;
+              sm.walkPhase += clampedDt * 7.8;
+              sm.walkStepAcc += stepDist;
+
+              // Her küçük paytak adımda ayaklarının altından hafif kar tozu çıksın
+              if (sm.walkStepAcc >= 16) {
+                sm.walkStepAcc = 0;
+                const footY = this._groundedAnchorY(sm.x) - 4;
+                this._spawnPowder(sm.x - dir * 8, footY, -dir * 26, -24, 2);
+              }
+
+              // Başka bir kardan adama yaklaşınca durup selamlaşsınlar!
+              for (const other of this.snowmen) {
+                if (other === sm || !other.grounded) continue;
+                if (this.dragState && this.dragState.item === other) continue;
+                const distToOther = Math.abs(other.x - sm.x);
+                const movingTowardOther = Math.sign(other.x - sm.x) === dir;
+                if (movingTowardOther && distToOther <= 128 && distToOther >= 72) {
+                  if (sm.greetCooldown <= 0 && other.greetCooldown <= 0 && other.walkState !== 'greeting') {
+                    this._triggerGreetingPair(sm, other);
+                  } else {
+                    // Yakın zamanda selamlaştılarsa üst üste binmeden yön değiştir
+                    sm.walkTargetX = this._pickWalkTargetX(sm);
+                  }
+                  break;
+                }
+              }
+            }
+          } else {
+            sm.nextWalkTimer -= clampedDt;
+            if (sm.nextWalkTimer <= 0) {
+              sm.walkState = 'walking';
+              sm.walkTargetX = this._pickWalkTargetX(sm);
+              sm.walkStepAcc = 0;
+            }
+          }
         }
 
         // Doğal göz kırpma döngüsü
@@ -1040,6 +1200,19 @@
           danceSquash = 1 + Math.sin(beat * 2) * 0.035;
         }
 
+        // Paytak yürüme salınımı & selamlaşma eğilmesi
+        let waddleTilt = 0;
+        let waddleBobY = 0;
+        let waddleSquash = 1;
+        if (sm.walkState === 'walking' && !isHeld) {
+          waddleTilt = Math.sin(sm.walkPhase) * 0.135;
+          waddleBobY = -Math.abs(Math.sin(sm.walkPhase)) * 7.5;
+          waddleSquash = 1 + Math.cos(sm.walkPhase * 2) * 0.03;
+        } else if (sm.walkState === 'greeting' && !isHeld) {
+          const gProg = 1 - Math.max(0, sm.greetTimer) / 1.75;
+          waddleTilt = sm.greetDir * Math.sin(gProg * Math.PI) * 0.13;
+        }
+
         // Üşüme titremesi
         const shiverX = sm.shiverAnim > 0 ? Math.sin(this.time * 62 + sm.id) * 3.2 * sm.shiverAnim : 0;
 
@@ -1051,15 +1224,15 @@
         const idleTilt = Math.sin(this.time * sm.swaySpeed + sm.swayPhase) * sm.swayAmp;
         const tilt = isHeld
           ? sm.dragTilt
-          : (idleTilt + sm.lookTilt + hopTilt + danceTilt + wobbleTilt);
+          : (idleTilt + sm.lookTilt + hopTilt + danceTilt + waddleTilt + wobbleTilt);
         const breathe = 1 + Math.sin(this.time * (sm.swaySpeed * 0.8) + sm.swayPhase) * 0.005;
 
         ctx.save();
-        ctx.translate(box.anchorX + shiverX, box.anchorY + hopOffsetY + danceY);
+        ctx.translate(box.anchorX + shiverX, box.anchorY + hopOffsetY + danceY + waddleBobY);
         ctx.rotate(tilt);
         ctx.scale(
-          (1 / breathe) * popScaleX * hopSquashX * (1 / danceSquash),
-          breathe * popScaleY * hopSquashY * danceSquash
+          (1 / breathe) * popScaleX * hopSquashX * (1 / danceSquash) * (1 / waddleSquash),
+          breathe * popScaleY * hopSquashY * danceSquash * waddleSquash
         );
 
         if (isHeld) {

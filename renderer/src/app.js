@@ -15,6 +15,7 @@
     snowIntensity: 'blizzard',
     windowSnowEnabled: true,
     snowdriftEnabled: true,
+    snowmanWalkEnabled: true,
     desktopOnlyMode: true,
     countdownVisible: true,
     soundEnabled: true,
@@ -159,6 +160,7 @@
       windowSnowEnabled: state.windowSnowEnabled
     });
     snowdriftAndMen.setEnabled(state.snowdriftEnabled);
+    snowdriftAndMen.setWalkEnabled(state.snowmanWalkEnabled);
     countdown.setVisible(state.countdownVisible && active);
     fireworkAudio.setEnabled(state.soundEnabled);
 
@@ -403,7 +405,8 @@
           id: sm.id,
           key: sm.key,
           sizeScale: sm.sizeScale,
-          dancing: sm.dancing
+          dancing: sm.dancing,
+          canWalk: sm.canWalk
         });
       }
     });
@@ -550,6 +553,12 @@
             showToast('🎭 Kardan adamın görünümü değiştirildi!');
           } else if (result === 'dance-on') {
             showToast('💃 Kar dansı başladı!');
+          } else if (result === 'walk-now') {
+            showToast('🚶 Kardan adam paytak paytak yürüyüşe çıktı!');
+          } else if (result === 'walk-off') {
+            showToast('🛑 Bu kardan adam yerinde sabit kalacak.');
+          } else if (result === 'walk-on') {
+            showToast('🚶 Bu kardan adam artık gezinebilir.');
           }
         } else if (action.type === 'stop-celebration') {
           countdown.stopCelebration();
