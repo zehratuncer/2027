@@ -16,6 +16,7 @@
     windowSnowEnabled: true,
     snowdriftEnabled: true,
     snowmanWalkEnabled: true,
+    snowballFightEnabled: true,
     desktopOnlyMode: true,
     countdownVisible: true,
     soundEnabled: true,
@@ -161,6 +162,7 @@
     });
     snowdriftAndMen.setEnabled(state.snowdriftEnabled);
     snowdriftAndMen.setWalkEnabled(state.snowmanWalkEnabled);
+    snowdriftAndMen.setSnowballFightEnabled(state.snowballFightEnabled);
     countdown.setVisible(state.countdownVisible && active);
     fireworkAudio.setEnabled(state.soundEnabled);
 
@@ -559,6 +561,10 @@
             showToast('👋 Kardan adamlar selamlaşıyor!');
           } else if (result === 'walk-to-greet') {
             showToast('🚶 Kardan adam arkadaşına selam vermeye gidiyor!');
+          } else if (result === 'fight-started') {
+            showToast('🎯 Mini kartopu savaşı başladı!');
+          } else if (result === 'fight-need-two') {
+            showToast('⛄ Kartopu savaşı için en az 2 kardan adam gerekiyor!');
           } else if (result === 'walk-off') {
             showToast('🛑 Bu kardan adam yerinde sabit kalacak.');
           } else if (result === 'walk-on') {

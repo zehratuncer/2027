@@ -22,6 +22,22 @@
     small:   { lx: 0.393, ly: 0.338, rx: 0.549, ry: 0.337, r: 0.038 }
   };
 
+  const HIT_REACTIONS = [
+    'Ah! 😣',
+    'Ayy! Soğuk! ❄',
+    'Hey! ⛄',
+    'Of! Burnuma geldi! 🥕',
+    'Yaa! 😅',
+    'Brrr! 🥶'
+  ];
+
+  const THROW_LINES = [
+    '🎯 Yakala!',
+    '❄ Geliyor!',
+    '😈 Al bakalım!',
+    '⛄ Sıra sende!'
+  ];
+
   class SnowdriftAndMen {
     constructor(options = {}) {
       this.width = options.width || window.innerWidth;
@@ -52,6 +68,8 @@
       this.cursorPos = { x: -9999, y: -9999 };
       this.partyDanceAll = false; // 2027 havai fişek kutlamasında tüm kardan adamlar neşeyle dans eder!
       this.walkEnabled = true;    // Paytak paytak yürüme & selamlaşma özelliği
+      this.snowballFightEnabled = true; // Mini kartopu savaşı
+      this.nextAutoFightTimer = 14 + Math.random() * 14;
 
       this._loadCatalogImages();
       this._rebuildDrifts();
@@ -109,6 +127,11 @@
         greetCooldown: 0,
         greetText: '',
         greetDelay: 0,
+        // Kartopu savaşı ve konuşma/tepki balonu durumu
+        bubble: null, // { text, timer, duration, delay, style: 'greet'|'hit'|'play' }
+        throwAnim: 0, // 1 -> 0 fırlatma hareketi
+        throwDir: 1,
+        pendingThrow: null, // { targetId, delay, remainingVolleys }
         hopAnim: 0,      // 1 -> 0 mutlu zıplama
         shiverAnim: 0,   // 1 -> 0 üşüme titremesi
         wobbleAnim: 0,   // 1 -> 0 kartopu çarpma tepkisi
@@ -129,6 +152,90 @@
           }
         }
       }
+    }
+
+    setSnowballFightEnabled(enabled) {
+      this.snowballFightEnabled = Boolean(enabled);
+      if (!this.snowballFightEnabled) {
+        for (const sm of this.snowmen) {
+          sm.pendingThrow = null;
+        }
+      }
+    }
+
+    _showBubble(sm, text, style = 'greet', duration = 2.0, delay = 0) {
+      sm.bubble = {
+        text,
+        style,
+        timer: duration,
+        duration,
+        delay
+      };
+    }
+
+    _launchSnowballAtSnowman(thrower, target, remainingVolleys = 0, isRetaliation = false) {
+      if (!thrower || !target || thrower === target) return false;
+      const boxA = this._getSnowmanBox(thrower);
+      const boxB = this._getSnowmanBox(target);
+
+      const dir = boxB.anchorX >= boxA.anchorX ? 1 : -1;
+      const startX = boxA.anchorX + dir * boxA.w * 0.34;
+      const startY = boxA.anchorY - boxA.h * 0.54;
+      const targetX = boxB.anchorX + (Math.random() - 0.5) * boxB.w * 0.16;
+      const targetY = boxB.anchorY - boxB.h * (0.48 + Math.random() * 0.22);
+
+      const dist = Math.abs(targetX - startX);
+      const flightTime = Math.max(0.52, Math.min(1.18, 0.44 + dist / 980));
+      const gravity = 820;
+
+      // Hava sürtünmesini dengeleyen parabolik atış hesabı
+      const vx = ((targetX - startX) / flightTime) * 1.07;
+      const vy = (targetY - startY - 0.5 * gravity * flightTime * flightTime) / flightTime;
+
+      thrower.throwAnim = 1.0;
+      thrower.throwDir = dir;
+      thrower.walkState = 'idle';
+      thrower.walkTargetX = null;
+
+      const line = isRetaliation
+        ? (Math.random() < 0.5 ? '😈 Al bakalım!' : '⛄ Sıra bende!')
+        : THROW_LINES[Math.floor(Math.random() * THROW_LINES.length)];
+      this._showBubble(thrower, line, 'play', 1.65, 0);
+
+      this.snowballs.push({
+        id: this.nextId++,
+        x: startX,
+        y: startY,
+        r: 10.5 + Math.random() * 3.5,
+        vx,
+        vy,
+        rollAngle: 0,
+        ignoreSnowmanId: thrower.id,
+        fromSnowmanId: thrower.id,
+        fightRemainingVolleys: remainingVolleys,
+        state: 'flying'
+      });
+
+      if (this.snowballs.length > MAX_SNOWBALLS) {
+        this.snowballs.splice(0, this.snowballs.length - MAX_SNOWBALLS);
+      }
+      this._spawnPowder(startX, startY, dir * 45, -45, 8);
+      return true;
+    }
+
+    startSnowballFightFrom(throwerId) {
+      const thrower = this.snowmen.find((s) => s.id === throwerId);
+      if (!thrower || this.snowmen.length < 2) return false;
+      const others = this.snowmen.filter((o) => o !== thrower && (!this.dragState || this.dragState.item !== o));
+      if (others.length === 0) return false;
+
+      // Çok bitişik olmayan uygun bir hedef seç (yoksa en uzağı seç)
+      const spaced = others.filter((o) => Math.abs(o.x - thrower.x) >= 160);
+      const pool = spaced.length > 0 ? spaced : others;
+      const target = pool[Math.floor(Math.random() * pool.length)];
+
+      const volleys = 2 + Math.floor(Math.random() * 3); // 2-4 karşılıklı atış!
+      return this._launchSnowballAtSnowman(thrower, target, volleys, false);
     }
 
     _pickWalkTargetX(sm, preferBuddy = false) {
@@ -279,13 +386,17 @@
           this._triggerGreetingPair(sm, nearest);
           return 'greet-now';
         }
-        // Uzaktaysa hemen arkadaşına doğru paytak yürüyüp selamlaşsın!
         sm.grounded = true;
         sm.canWalk = true;
         sm.dancing = false;
         sm.walkState = 'walking';
         sm.walkTargetX = this._pickWalkTargetX(sm, true);
         return 'walk-to-greet';
+      }
+
+      if (cmd === 'start-fight') {
+        const started = this.startSnowballFightFrom(id);
+        return started ? 'fight-started' : 'fight-need-two';
       }
 
       if (cmd === 'toggle-walk') {
@@ -949,13 +1060,47 @@
         }
       }
 
-      // 2) Kardan adam canlı animasyonları (göz kırpma, zıplama, titreme, fareye meraklı eğilme, çarpma tepkisi)
+      // 2) Kardan adam canlı animasyonları (göz kırpma, zıplama, titreme, yürüme, kartopu savaşı, çarpma tepkisi)
+      if (this.snowballFightEnabled && !this.partyDanceAll && this.snowmen.length >= 2) {
+        this.nextAutoFightTimer -= clampedDt;
+        if (this.nextAutoFightTimer <= 0) {
+          this.nextAutoFightTimer = 18 + Math.random() * 18;
+          const candidates = this.snowmen.filter((s) => (
+            (!this.dragState || this.dragState.item !== s) && !s.dancing && s.walkState !== 'greeting'
+          ));
+          if (candidates.length >= 2) {
+            const thrower = candidates[Math.floor(Math.random() * candidates.length)];
+            this.startSnowballFightFrom(thrower.id);
+          }
+        }
+      }
+
       for (const sm of this.snowmen) {
         if (sm.popAnim > 0) {
           sm.popAnim = Math.max(0, sm.popAnim - clampedDt * 2.2);
         }
         if (sm.hopAnim > 0) {
           sm.hopAnim = Math.max(0, sm.hopAnim - clampedDt * 1.45);
+        }
+        if (sm.throwAnim > 0) {
+          sm.throwAnim = Math.max(0, sm.throwAnim - clampedDt * 2.6);
+        }
+        if (sm.bubble) {
+          sm.bubble.timer -= clampedDt;
+          if (sm.bubble.timer <= 0) {
+            sm.bubble = null;
+          }
+        }
+        if (sm.pendingThrow) {
+          sm.pendingThrow.delay -= clampedDt;
+          if (sm.pendingThrow.delay <= 0) {
+            const pt = sm.pendingThrow;
+            sm.pendingThrow = null;
+            const target = this.snowmen.find((o) => o.id === pt.targetId);
+            if (target && (!this.dragState || this.dragState.item !== sm)) {
+              this._launchSnowballAtSnowman(sm, target, pt.remainingVolleys, true);
+            }
+          }
         }
         if (sm.shiverAnim > 0) {
           sm.shiverAnim = Math.max(0, sm.shiverAnim - clampedDt * 1.35);
@@ -1125,18 +1270,30 @@
           b.vx = -Math.abs(b.vx) * 0.45;
         }
 
-        // Hızlı fırlatılan kartopu bir kardan adama çarparsa komik şaşkın sallanma tepkisi!
+        // Hızlı fırlatılan kartopu bir kardan adama çarparsa komik şaşkın sallanma + "Ah!" tepkisi!
         const speed = Math.hypot(b.vx, b.vy);
         let hitSnowman = false;
-        if (speed > 230) {
+        if (speed > 190) {
           for (const sm of this.snowmen) {
             if (b.ignoreSnowmanId && sm.id === b.ignoreSnowmanId) continue;
             const box = this._getSnowmanBox(sm);
-            if (b.x >= box.x + box.w * 0.16 && b.x <= box.x + box.w * 0.84 &&
-                b.y >= box.y + box.h * 0.12 && b.y <= box.y + box.h * 0.92) {
+            if (b.x >= box.x + box.w * 0.14 && b.x <= box.x + box.w * 0.86 &&
+                b.y >= box.y + box.h * 0.10 && b.y <= box.y + box.h * 0.94) {
               sm.wobbleAnim = 1.0;
               sm.wobbleDir = Math.sign(b.vx) || 1;
               sm.blinkProgress = 1.0;
+              const reaction = HIT_REACTIONS[Math.floor(Math.random() * HIT_REACTIONS.length)];
+              this._showBubble(sm, reaction, 'hit', 1.9, 0);
+
+              // Başka bir kardan adam attıysa ve karşılık hakkı kaldıysa hemen misilleme yapsın!
+              if (b.fromSnowmanId && (b.fightRemainingVolleys || 0) > 0) {
+                sm.pendingThrow = {
+                  targetId: b.fromSnowmanId,
+                  delay: 0.72 + Math.random() * 0.35,
+                  remainingVolleys: b.fightRemainingVolleys - 1
+                };
+              }
+
               this._splatSnowball(b, false);
               this.snowballs.splice(i, 1);
               hitSnowman = true;
@@ -1287,15 +1444,18 @@
         // Üşüme titremesi
         const shiverX = sm.shiverAnim > 0 ? Math.sin(this.time * 62 + sm.id) * 3.2 * sm.shiverAnim : 0;
 
-        // Kartopu çarpma şaşkın sallanması
+        // Kartopu çarpma şaşkın sallanması ve atış hamlesi
         const wobbleTilt = sm.wobbleAnim > 0
-          ? Math.sin(sm.wobbleAnim * Math.PI * 4) * 0.20 * sm.wobbleAnim * sm.wobbleDir
+          ? Math.sin(sm.wobbleAnim * Math.PI * 4) * 0.22 * sm.wobbleAnim * sm.wobbleDir
+          : 0;
+        const throwTilt = sm.throwAnim > 0
+          ? Math.sin(sm.throwAnim * Math.PI) * 0.22 * sm.throwDir
           : 0;
 
         const idleTilt = Math.sin(this.time * sm.swaySpeed + sm.swayPhase) * sm.swayAmp;
         const tilt = isHeld
           ? sm.dragTilt
-          : (idleTilt + sm.lookTilt + hopTilt + danceTilt + waddleTilt + wobbleTilt);
+          : (idleTilt + sm.lookTilt + hopTilt + danceTilt + waddleTilt + wobbleTilt + throwTilt);
         const breathe = 1 + Math.sin(this.time * (sm.swaySpeed * 0.8) + sm.swayPhase) * 0.005;
 
         ctx.save();
@@ -1363,8 +1523,18 @@
 
         ctx.restore();
 
-        // Selamlaşma sırasında kardan adamın hemen üzerinde beliren şık buzlu selam balonu
-        if (sm.walkState === 'greeting' && sm.greetText) {
+        // Tepki / atış / selamlaşma balonu (öncelik: anlık tepki/atış balonu, yoksa selamlaşma)
+        if (sm.bubble && sm.bubble.text) {
+          const b = sm.bubble;
+          const elapsed = b.duration - b.timer;
+          if (elapsed >= (b.delay || 0)) {
+            const fadeIn = Math.min(1, (elapsed - (b.delay || 0)) / 0.16);
+            const fadeOut = Math.min(1, b.timer / 0.3);
+            const alpha = Math.max(0, Math.min(fadeIn, fadeOut));
+            const popLift = b.style === 'hit' ? -Math.sin(Math.min(1, elapsed * 4) * Math.PI) * 8 : Math.sin(elapsed * 4) * 3;
+            this._drawSpeechPill(ctx, box.anchorX, box.anchorY - box.h - 24 + popLift, b.text, alpha, b.style);
+          }
+        } else if (sm.walkState === 'greeting' && sm.greetText) {
           const dur = sm.greetDuration || 2.5;
           const elapsed = dur - sm.greetTimer;
           if (elapsed >= (sm.greetDelay || 0)) {
@@ -1372,13 +1542,13 @@
             const fadeOut = Math.min(1, sm.greetTimer / 0.35);
             const alpha = Math.max(0, Math.min(fadeIn, fadeOut));
             const floatY = Math.sin(elapsed * 4) * 3;
-            this._drawGreetingPill(ctx, box.anchorX, box.anchorY - box.h - 22 + floatY, sm.greetText, alpha);
+            this._drawSpeechPill(ctx, box.anchorX, box.anchorY - box.h - 22 + floatY, sm.greetText, alpha, 'greet');
           }
         }
       }
     }
 
-    _drawGreetingPill(ctx, cx, cy, text, alpha) {
+    _drawSpeechPill(ctx, cx, cy, text, alpha, style = 'greet') {
       if (alpha <= 0.02) return;
       ctx.save();
       ctx.globalAlpha = alpha;
@@ -1391,11 +1561,19 @@
       const y = Math.max(8, cy - h / 2);
       const r = 12;
 
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.32)';
+      const bgColor = style === 'hit'
+        ? 'rgba(72, 16, 28, 0.88)'
+        : (style === 'play' ? 'rgba(18, 34, 62, 0.88)' : 'rgba(12, 26, 52, 0.84)');
+      const borderColor = style === 'hit'
+        ? 'rgba(253, 164, 175, 0.85)'
+        : (style === 'play' ? 'rgba(253, 224, 71, 0.78)' : 'rgba(186, 230, 253, 0.65)');
+      const textColor = style === 'hit' ? '#ffe4e6' : (style === 'play' ? '#fef9c3' : '#f0f9ff');
+
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.34)';
       ctx.shadowBlur = 12;
       ctx.shadowOffsetY = 3;
 
-      ctx.fillStyle = 'rgba(12, 26, 52, 0.84)';
+      ctx.fillStyle = bgColor;
       ctx.beginPath();
       ctx.moveTo(x + r, y);
       ctx.arcTo(x + w, y, x + w, y + h, r);
@@ -1406,13 +1584,12 @@
       ctx.fill();
 
       ctx.shadowBlur = 0;
-      ctx.strokeStyle = 'rgba(186, 230, 253, 0.65)';
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = borderColor;
+      ctx.lineWidth = 1.3;
       ctx.stroke();
 
-      // Küçük konuşma oku
       const arrowX = Math.max(x + 12, Math.min(x + w - 12, cx));
-      ctx.fillStyle = 'rgba(12, 26, 52, 0.84)';
+      ctx.fillStyle = bgColor;
       ctx.beginPath();
       ctx.moveTo(arrowX - 5, y + h - 0.5);
       ctx.lineTo(arrowX + 5, y + h - 0.5);
@@ -1420,7 +1597,7 @@
       ctx.closePath();
       ctx.fill();
 
-      ctx.fillStyle = '#f0f9ff';
+      ctx.fillStyle = textColor;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(text, x + w / 2, y + h / 2 + 0.5);

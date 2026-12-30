@@ -35,6 +35,7 @@ const DEFAULT_STATE = {
   windowSnowEnabled: true,
   snowdriftEnabled: true,
   snowmanWalkEnabled: true,
+  snowballFightEnabled: true,
   desktopOnlyMode: true,
   countdownVisible: true,
   soundEnabled: true,
@@ -78,6 +79,7 @@ function loadPersistedSettings() {
           windowSnowEnabled: typeof raw.state.windowSnowEnabled === 'boolean' ? raw.state.windowSnowEnabled : DEFAULT_STATE.windowSnowEnabled,
           snowdriftEnabled: typeof raw.state.snowdriftEnabled === 'boolean' ? raw.state.snowdriftEnabled : DEFAULT_STATE.snowdriftEnabled,
           snowmanWalkEnabled: typeof raw.state.snowmanWalkEnabled === 'boolean' ? raw.state.snowmanWalkEnabled : DEFAULT_STATE.snowmanWalkEnabled,
+          snowballFightEnabled: typeof raw.state.snowballFightEnabled === 'boolean' ? raw.state.snowballFightEnabled : DEFAULT_STATE.snowballFightEnabled,
           desktopOnlyMode: typeof raw.state.desktopOnlyMode === 'boolean' ? raw.state.desktopOnlyMode : DEFAULT_STATE.desktopOnlyMode,
           countdownVisible: typeof raw.state.countdownVisible === 'boolean' ? raw.state.countdownVisible : DEFAULT_STATE.countdownVisible,
           soundEnabled: typeof raw.state.soundEnabled === 'boolean' ? raw.state.soundEnabled : DEFAULT_STATE.soundEnabled
@@ -108,6 +110,7 @@ function scheduleSaveSettings() {
           windowSnowEnabled: appState.windowSnowEnabled,
           snowdriftEnabled: appState.snowdriftEnabled,
           snowmanWalkEnabled: appState.snowmanWalkEnabled,
+          snowballFightEnabled: appState.snowballFightEnabled,
           desktopOnlyMode: appState.desktopOnlyMode,
           countdownVisible: appState.countdownVisible,
           soundEnabled: appState.soundEnabled
@@ -621,6 +624,16 @@ function buildTrayMenu() {
       }
     },
     {
+      label: 'Kardan Adam Kartopu Savaşı',
+      type: 'checkbox',
+      checked: appState.snowballFightEnabled,
+      click: (item) => {
+        appState.snowballFightEnabled = item.checked;
+        broadcastState();
+        scheduleSaveSettings();
+      }
+    },
+    {
       label: '2027 Geri Sayım Sayacı',
       type: 'checkbox',
       checked: appState.countdownVisible,
@@ -849,6 +862,10 @@ ipcMain.on('snowman:context-menu', (_event, info) => {
         {
           label: '👋 Arkadaşıyla Selamlaş!',
           click: () => sendSnowmanAction('greet-nearest')
+        },
+        {
+          label: '🎯 Kartopu Savaşı Başlat!',
+          click: () => sendSnowmanAction('start-fight')
         },
         {
           label: '🚶 Bu Kardan Adam Gezinebilsin',
