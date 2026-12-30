@@ -193,6 +193,12 @@ internal static class Program
         [property: JsonPropertyName("offsetY")] int OffsetY
     );
 
+    private sealed record CursorDto(
+        [property: JsonPropertyName("x")] int X,
+        [property: JsonPropertyName("y")] int Y,
+        [property: JsonPropertyName("down")] bool Down
+    );
+
     private sealed record WorkAreaDto(
         [property: JsonPropertyName("x")] int X,
         [property: JsonPropertyName("y")] int Y,
@@ -206,7 +212,8 @@ internal static class Program
         [property: JsonPropertyName("hasFullscreenOrMaximized")] bool HasFullscreenOrMaximized,
         [property: JsonPropertyName("windows")] List<WindowDto> Windows,
         [property: JsonPropertyName("icons")] List<DesktopIconDto> Icons,
-        [property: JsonPropertyName("iconDrag")] IconDragDto? IconDrag
+        [property: JsonPropertyName("iconDrag")] IconDragDto? IconDrag,
+        [property: JsonPropertyName("cursor")] CursorDto? Cursor
     );
 
     private static List<CachedIcon> _cachedIcons = new();
@@ -638,12 +645,17 @@ internal static class Program
         bool desktopMode = !hasFullscreenOrMaximized;
         var visibleIcons = new List<DesktopIconDto>();
         IconDragDto? activeIconDrag = null;
+        CursorDto? cursorDto = null;
 
         if (desktopMode)
         {
             long nowMs = Uptime.ElapsedMilliseconds;
             bool leftDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
             bool hasCursor = GetCursorPos(out POINT cursor);
+            if (hasCursor)
+            {
+                cursorDto = new CursorDto(cursor.X, cursor.Y, leftDown);
+            }
 
             bool shouldRefreshIcons =
                 (nowMs - _lastIconRefreshMs >= 1000 && !leftDown) ||
@@ -759,7 +771,8 @@ internal static class Program
             HasFullscreenOrMaximized: hasFullscreenOrMaximized,
             Windows: windows,
             Icons: visibleIcons,
-            IconDrag: activeIconDrag
+            IconDrag: activeIconDrag,
+            Cursor: cursorDto
         );
     }
 

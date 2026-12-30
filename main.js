@@ -38,6 +38,7 @@ let latestWindowsPayload = {
   windows: [],
   icons: [],
   iconDrag: null,
+  cursor: null,
   timestamp: 0
 };
 
@@ -144,7 +145,15 @@ function mapPhysicalFrameToOverlay(rawFrame) {
       }
     : null;
 
-  return { windows, icons, iconDrag };
+  const cursor = rawFrame.cursor
+    ? {
+        x: (rawFrame.cursor.x - physWork.x) * scaleX,
+        y: (rawFrame.cursor.y - physWork.y) * scaleY,
+        down: Boolean(rawFrame.cursor.down)
+      }
+    : null;
+
+  return { windows, icons, iconDrag, cursor };
 }
 
 function startWindowTracker() {
@@ -168,7 +177,7 @@ function startWindowTracker() {
     [
       '--ignore-pid', String(process.pid),
       '--parent-pid', String(process.pid),
-      '--interval', '33'
+      '--interval', '20'
     ],
     {
       windowsHide: true,
@@ -199,6 +208,7 @@ function startWindowTracker() {
           windows: mapped.windows,
           icons: mapped.icons,
           iconDrag: mapped.iconDrag,
+          cursor: mapped.cursor,
           timestamp: Date.now()
         };
 
@@ -272,7 +282,7 @@ function createOverlayWindow() {
     maximizable: false,
     fullscreenable: false,
     skipTaskbar: true,
-    focusable: false,
+    focusable: true,
     alwaysOnTop: true,
     show: false,
     webPreferences: {

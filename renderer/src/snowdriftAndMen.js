@@ -255,7 +255,7 @@
 
       // 3) Yerde biriken kar örtüsü (açık bir pencere üstünü kapatmıyorsa avuçlanabilir)
       const snowH = this.getSnowHeightAt(px);
-      if (snowH >= 5 && py >= this.height - snowH - 8 && py <= this.height) {
+      if (snowH >= 3 && py >= this.height - snowH - 14 && py <= this.height) {
         let coveredByWindow = false;
         for (let i = 0; i < activeWindows.length; i++) {
           const w = activeWindows[i];

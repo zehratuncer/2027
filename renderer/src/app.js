@@ -28,12 +28,14 @@
     windows: [],
     icons: [],
     iconDrag: null,
+    cursor: null,
     timestamp: 0
   };
 
   let viewport = { width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio || 1 };
   let toastTimer = null;
   let lastInteractive = false;
+  let lastNativeMouseMove = 0;
 
   let frames = 0;
   let lastFpsTick = performance.now();
@@ -167,8 +169,46 @@
     ctx.restore();
   }
 
+  function syncCursorHoverFromTracker(cursor) {
+    if (!cursor || !isOverlayActive() || !state.snowdriftEnabled) {
+      if (!snowdriftAndMen.isDragging()) {
+        setInteractiveState(false, 'default');
+      }
+      return;
+    }
+
+    if (snowdriftAndMen.isDragging()) {
+      // Güvenlik ağı: fare pencere dışındayken bırakıldıysa sürüklemeyi temiz sonlandır
+      if (!cursor.down) {
+        const res = snowdriftAndMen.handlePointerUp(cursor.x, cursor.y, trackerData.windows || []);
+        setInteractiveState(res.interactive, res.cursor);
+      } else {
+        if (performance.now() - lastNativeMouseMove > 40) {
+          snowdriftAndMen.handlePointerMove(cursor.x, cursor.y, performance.now(), trackerData.windows || []);
+        }
+        setInteractiveState(true, 'grabbing');
+      }
+      return;
+    }
+
+    // Kullanıcı zaten masaüstünde başka bir öğeyi (simge/pencere) sürüklüyorsa araya girme
+    if (cursor.down) {
+      setInteractiveState(false, 'default');
+      return;
+    }
+
+    const res = snowdriftAndMen.handlePointerMove(
+      cursor.x,
+      cursor.y,
+      performance.now(),
+      trackerData.windows || []
+    );
+    setInteractiveState(res.interactive, res.cursor);
+  }
+
   function setupPointerInteractions() {
-    window.addEventListener('pointermove', (e) => {
+    window.addEventListener('mousemove', (e) => {
+      lastNativeMouseMove = performance.now();
       if (!isOverlayActive() || !state.snowdriftEnabled) {
         setInteractiveState(false, 'default');
         return;
@@ -182,7 +222,7 @@
       setInteractiveState(res.interactive, res.cursor);
     });
 
-    canvas.addEventListener('pointerdown', (e) => {
+    window.addEventListener('mousedown', (e) => {
       if (e.button !== 0 || !isOverlayActive() || !state.snowdriftEnabled) return;
       const grabbed = snowdriftAndMen.handlePointerDown(
         e.clientX,
@@ -191,35 +231,19 @@
         trackerData.windows || []
       );
       if (grabbed) {
-        try {
-          canvas.setPointerCapture(e.pointerId);
-        } catch {
-          // yoksay
-        }
         setInteractiveState(true, 'grabbing');
       }
     });
 
     const endDrag = (e) => {
       if (!snowdriftAndMen.isDragging()) return;
-      if (e && e.pointerId != null) {
-        try {
-          if (canvas.hasPointerCapture(e.pointerId)) {
-            canvas.releasePointerCapture(e.pointerId);
-          }
-        } catch {
-          // yoksay
-        }
-      }
       const px = e ? e.clientX : 0;
       const py = e ? e.clientY : 0;
       const res = snowdriftAndMen.handlePointerUp(px, py, trackerData.windows || []);
       setInteractiveState(res.interactive, res.cursor);
     };
 
-    window.addEventListener('pointerup', endDrag);
-    window.addEventListener('pointercancel', endDrag);
-
+    window.addEventListener('mouseup', endDrag);
     window.addEventListener('blur', () => {
       if (snowdriftAndMen.isDragging()) {
         snowdriftAndMen.handlePointerUp(0, 0, trackerData.windows || []);
@@ -296,8 +320,9 @@
 
       window.winterAPI.onWindowsUpdate((payload) => {
         trackerData = payload;
+        syncCursorHoverFromTracker(trackerData.cursor);
         // Kullanıcı şu an bir kardan adam veya kartopu sürüklüyorsa masaüstü simge sürüklemesini tetikleme
-        const effectiveIconDrag = snowdriftAndMen.isDragging() ? null : trackerData.iconDrag;
+        const effectiveIconDrag = (snowdriftAndMen.isDragging() || lastInteractive) ? null : trackerData.iconDrag;
         snowEngine.updateSceneTargets(trackerData.windows, trackerData.icons, effectiveIconDrag, performance.now());
         applyState();
       });
