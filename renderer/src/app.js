@@ -14,6 +14,7 @@
     paused: false,
     snowIntensity: 'normal',
     windowSnowEnabled: true,
+    snowdriftEnabled: true,
     desktopOnlyMode: true,
     countdownVisible: true,
     soundEnabled: true,
@@ -26,6 +27,7 @@
     hasFullscreenOrMaximized: false,
     windows: [],
     icons: [],
+    iconDrag: null,
     timestamp: 0
   };
 
@@ -36,9 +38,17 @@
   let lastFpsTick = performance.now();
   let lastFrameTime = performance.now();
 
-  const snowEngine = new window.SnowEngine({
+  const snowdriftAndMen = new window.SnowdriftAndMen({
     width: viewport.width,
     height: viewport.height
+  });
+
+  const snowEngine = new window.SnowEngine({
+    width: viewport.width,
+    height: viewport.height,
+    onBottomLanding: (x, radius) => {
+      snowdriftAndMen.addSnow(x, radius);
+    }
   });
 
   function isOverlayActive() {
@@ -62,6 +72,7 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     snowEngine.resize(width, height);
+    snowdriftAndMen.resize(width, height);
   }
 
   function showToast(message) {
@@ -79,6 +90,7 @@
       paused: state.paused || !isOverlayActive(),
       windowSnowEnabled: state.windowSnowEnabled
     });
+    snowdriftAndMen.setEnabled(state.snowdriftEnabled);
     updateDebugHud();
   }
 
@@ -106,7 +118,6 @@
     if (!state.showTrackerPreview) return;
     ctx.save();
 
-    // Masaüstü simge üst çizgileri (yeşil-buz)
     for (const icon of (trackerData.icons || [])) {
       ctx.strokeStyle = 'rgba(110, 231, 183, 0.85)';
       ctx.lineWidth = 2;
@@ -116,7 +127,6 @@
       ctx.stroke();
     }
 
-    // Pencere üst çizgileri (mavi)
     for (const win of (trackerData.windows || [])) {
       ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
       ctx.lineWidth = 1;
@@ -145,12 +155,22 @@
     }
 
     snowEngine.update(dt);
+    if (!state.paused) {
+      snowdriftAndMen.update(dt);
+    }
 
     ctx.clearRect(0, 0, viewport.width, viewport.height);
 
-    // Çizim sırası: arka kar -> masaüstü simge karı -> pencere üstü kar -> orta kar -> ön bokeh kar -> debug
+    // Çizim sırası:
+    // 1. Uzak arka kar taneleri
+    // 2. Masaüstü simge karı
+    // 3. Alt kar birikintileri & gerçekçi kardan adamlar (ön kar taneleri onların da önünden geçsin!)
+    // 4. Açık pencere üstü kar
+    // 5. Orta & ön bokeh kar taneleri
+    // 6. Debug (açıksa)
     snowEngine.drawBackgroundSnow(ctx);
     snowEngine.drawDesktopIconSnowCaps(ctx);
+    snowdriftAndMen.draw(ctx);
     snowEngine.drawWindowSnowCaps(ctx);
     snowEngine.drawMidgroundSnow(ctx);
     snowEngine.drawForegroundSnow(ctx);
@@ -201,7 +221,8 @@
         if (!action) return;
         if (action.type === 'clear-window-snow') {
           snowEngine.clearAccumulatedSnow(true);
-          showToast('❄ Pencere ve masaüstü simgelerindeki karlar temizlendi!');
+          snowdriftAndMen.resetExtraSnow();
+          showToast('❄ Biriken karlar temizlendi!');
         } else if (action.type === 'test-celebration') {
           showToast('🎆 Havai fişek ve 2027 kutlama şovu Faz 5’te aktif edilecek!');
         }

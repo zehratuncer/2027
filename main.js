@@ -23,6 +23,7 @@ const appState = {
   paused: false,
   snowIntensity: 'normal', // 'light' | 'normal' | 'blizzard'
   windowSnowEnabled: true,
+  snowdriftEnabled: true,
   desktopOnlyMode: true, // Tam ekran/büyütülmüş pencerede gizlen, masaüstünde (Win+D) çalış
   countdownVisible: true,
   soundEnabled: true,
@@ -306,7 +307,7 @@ function createOverlayWindow() {
 function buildTrayMenu() {
   return Menu.buildFromTemplate([
     {
-      label: '❄ 2027 Kış Masaüstü (Faz 3)',
+      label: '❄ 2027 Kış Masaüstü (Faz 4)',
       enabled: false
     },
     { type: 'separator' },
@@ -377,6 +378,15 @@ function buildTrayMenu() {
       checked: appState.windowSnowEnabled,
       click: (item) => {
         appState.windowSnowEnabled = item.checked;
+        broadcastState();
+      }
+    },
+    {
+      label: 'Alt Kar Birikintisi ve Kardan Adamlar',
+      type: 'checkbox',
+      checked: appState.snowdriftEnabled,
+      click: (item) => {
+        appState.snowdriftEnabled = item.checked;
         broadcastState();
       }
     },
