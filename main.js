@@ -9,8 +9,9 @@ if (!gotTheLock) {
   app.quit();
 }
 
-// Şeffaf pencere uyumluluğu ve GPU hızlandırma
+// Şeffaf pencere uyumluluğu, GPU hızlandırma ve gece yarısı otomatik ses izni
 app.commandLine.appendSwitch('enable-transparent-visuals');
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 let overlayWindow = null;
 let tray = null;
@@ -18,6 +19,7 @@ let trackerProc = null;
 let isQuitting = false;
 let lastAppliedVisibility = null;
 let isOverlayInteractive = false;
+let celebrationForceShow = false;
 
 const appState = {
   visible: true,
@@ -39,20 +41,37 @@ let latestWindowsPayload = {
   icons: [],
   iconDrag: null,
   cursor: null,
+  taskbar: null,
   timestamp: 0
 };
 
 function getPrimaryMetrics() {
   const display = screen.getPrimaryDisplay();
+  const bounds = display.bounds;
+  const rawWork = display.workArea;
+
+  // Görev çubuğu otomatik gizli kullanılıyorsa (workArea ekranın en altına kadar iniyorsa),
+  // Windows'un görev çubuğunu açabilmesi için en altta 4px tetikleme boşluğu bırak!
+  const isAutoHideTaskbar = rawWork.y + rawWork.height >= bounds.y + bounds.height - 4;
+  const overlayArea = {
+    x: rawWork.x,
+    y: rawWork.y,
+    width: rawWork.width,
+    height: isAutoHideTaskbar ? Math.max(100, rawWork.height - 4) : rawWork.height
+  };
+
   return {
-    bounds: display.bounds,
-    workArea: display.workArea,
+    bounds,
+    workArea: rawWork,
+    overlayArea,
+    isAutoHideTaskbar,
     scaleFactor: display.scaleFactor
   };
 }
 
 function shouldOverlayBeShown() {
   if (!appState.visible) return false;
+  if (celebrationForceShow) return true;
   if (appState.desktopOnlyMode && latestWindowsPayload.connected && !latestWindowsPayload.desktopMode) {
     return false;
   }
@@ -74,7 +93,8 @@ function syncOverlayVisibility(forceReassert = false) {
       overlayWindow.restore();
     }
     overlayWindow.showInactive();
-    overlayWindow.setAlwaysOnTop(true, 'screen-saver');
+    // 'floating' seviyesi açık pencerelerin üstünde kalırken gizli Windows görev çubuğunun üstten açılmasına izin verir
+    overlayWindow.setAlwaysOnTop(true, 'floating');
   } else {
     isOverlayInteractive = false;
     overlayWindow.setIgnoreMouseEvents(true, { forward: true });
@@ -97,7 +117,7 @@ function broadcastWindows() {
 function syncOverlayBounds() {
   if (!overlayWindow || overlayWindow.isDestroyed()) return;
   const metrics = getPrimaryMetrics();
-  const { x, y, width, height } = metrics.workArea;
+  const { x, y, width, height } = metrics.overlayArea;
   overlayWindow.setBounds({ x, y, width, height });
   overlayWindow.webContents.send('display:metrics', metrics);
 }
@@ -153,7 +173,16 @@ function mapPhysicalFrameToOverlay(rawFrame) {
       }
     : null;
 
-  return { windows, icons, iconDrag, cursor };
+  const taskbar = rawFrame.taskbar
+    ? {
+        x: (rawFrame.taskbar.x - physWork.x) * scaleX,
+        y: (rawFrame.taskbar.y - physWork.y) * scaleY,
+        w: rawFrame.taskbar.w * scaleX,
+        h: rawFrame.taskbar.h * scaleY
+      }
+    : null;
+
+  return { windows, icons, iconDrag, cursor, taskbar };
 }
 
 function startWindowTracker() {
@@ -209,6 +238,7 @@ function startWindowTracker() {
           icons: mapped.icons,
           iconDrag: mapped.iconDrag,
           cursor: mapped.cursor,
+          taskbar: mapped.taskbar,
           timestamp: Date.now()
         };
 
@@ -265,7 +295,7 @@ function stopWindowTracker() {
 
 function createOverlayWindow() {
   const metrics = getPrimaryMetrics();
-  const { x, y, width, height } = metrics.workArea;
+  const { x, y, width, height } = metrics.overlayArea;
 
   overlayWindow = new BrowserWindow({
     x,
@@ -294,7 +324,7 @@ function createOverlayWindow() {
   });
 
   overlayWindow.setIgnoreMouseEvents(true, { forward: true });
-  overlayWindow.setAlwaysOnTop(true, 'screen-saver');
+  overlayWindow.setAlwaysOnTop(true, 'floating');
 
   overlayWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
@@ -320,7 +350,7 @@ function createOverlayWindow() {
 function buildTrayMenu() {
   return Menu.buildFromTemplate([
     {
-      label: '❄ 2027 Kış Masaüstü (Faz 4)',
+      label: '❄ 2027 Kış Masaüstü (Faz 5)',
       enabled: false
     },
     { type: 'separator' },
@@ -437,6 +467,14 @@ function buildTrayMenu() {
         }
       }
     },
+    {
+      label: 'Sayacı Ortala ve Sıfırla',
+      click: () => {
+        if (overlayWindow && !overlayWindow.isDestroyed()) {
+          overlayWindow.webContents.send('app:action', { type: 'reset-countdown' });
+        }
+      }
+    },
     { type: 'separator' },
     {
       label: 'Pencere ve Simge Çizgilerini Göster (Debug)',
@@ -448,11 +486,33 @@ function buildTrayMenu() {
       }
     },
     {
-      label: '2027 Kutlamasını Test Et (Faz 5)',
+      label: '🎆 2027 Kutlamasını Test Et (Havai Fişek)',
       click: () => {
+        celebrationForceShow = true;
+        syncOverlayVisibility(true);
         if (overlayWindow && !overlayWindow.isDestroyed()) {
           overlayWindow.webContents.send('app:action', { type: 'test-celebration' });
         }
+      }
+    },
+    {
+      label: '⏱ Son 10 Saniye + 2027 Testi',
+      click: () => {
+        celebrationForceShow = true;
+        syncOverlayVisibility(true);
+        if (overlayWindow && !overlayWindow.isDestroyed()) {
+          overlayWindow.webContents.send('app:action', { type: 'test-final10' });
+        }
+      }
+    },
+    {
+      label: '⏹ Kutlamayı Durdur',
+      click: () => {
+        celebrationForceShow = false;
+        if (overlayWindow && !overlayWindow.isDestroyed()) {
+          overlayWindow.webContents.send('app:action', { type: 'stop-celebration' });
+        }
+        syncOverlayVisibility(true);
       }
     },
     { type: 'separator' },
@@ -498,6 +558,11 @@ ipcMain.on('overlay:set-interactive', (_event, interactive) => {
   } else {
     overlayWindow.setIgnoreMouseEvents(true, { forward: true });
   }
+});
+
+ipcMain.on('celebration:state', (_event, active) => {
+  celebrationForceShow = Boolean(active);
+  syncOverlayVisibility(true);
 });
 
 app.whenReady().then(() => {
