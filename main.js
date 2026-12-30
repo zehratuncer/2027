@@ -16,20 +16,26 @@ let overlayWindow = null;
 let tray = null;
 let trackerProc = null;
 let isQuitting = false;
+let lastAppliedVisibility = null;
 
 const appState = {
   visible: true,
   paused: false,
   snowIntensity: 'normal', // 'light' | 'normal' | 'blizzard'
   windowSnowEnabled: true,
+  desktopOnlyMode: true, // Tam ekran/büyütülmüş pencerede gizlen, masaüstünde (Win+D) çalış
   countdownVisible: true,
   soundEnabled: true,
-  showTrackerPreview: true
+  showTrackerPreview: false
 };
 
 let latestWindowsPayload = {
   connected: false,
+  desktopMode: true,
+  hasFullscreenOrMaximized: false,
   windows: [],
+  icons: [],
+  iconDrag: null,
   timestamp: 0
 };
 
@@ -40,6 +46,35 @@ function getPrimaryMetrics() {
     workArea: display.workArea,
     scaleFactor: display.scaleFactor
   };
+}
+
+function shouldOverlayBeShown() {
+  if (!appState.visible) return false;
+  if (appState.desktopOnlyMode && latestWindowsPayload.connected && !latestWindowsPayload.desktopMode) {
+    return false;
+  }
+  return true;
+}
+
+function syncOverlayVisibility(forceReassert = false) {
+  if (!overlayWindow || overlayWindow.isDestroyed()) return;
+
+  const targetVisible = shouldOverlayBeShown();
+  if (!forceReassert && targetVisible === lastAppliedVisibility && overlayWindow.isVisible() === targetVisible) {
+    return;
+  }
+
+  lastAppliedVisibility = targetVisible;
+
+  if (targetVisible) {
+    if (overlayWindow.isMinimized()) {
+      overlayWindow.restore();
+    }
+    overlayWindow.showInactive();
+    overlayWindow.setAlwaysOnTop(true, 'screen-saver');
+  } else {
+    overlayWindow.hide();
+  }
 }
 
 function broadcastState() {
@@ -66,14 +101,13 @@ function mapPhysicalFrameToOverlay(rawFrame) {
   const metrics = getPrimaryMetrics();
   const physWork = rawFrame.workArea;
   if (!physWork || physWork.w <= 0 || physWork.h <= 0) {
-    return [];
+    return { windows: [], icons: [] };
   }
 
-  // Fiziksel pikselleri Electron çalışma alanı DIP koordinatlarına birebir ölçekle (100%-200% DPI uyumlu)
   const scaleX = metrics.workArea.width / physWork.w;
   const scaleY = metrics.workArea.height / physWork.h;
 
-  return (rawFrame.windows || []).map((w) => ({
+  const windows = (rawFrame.windows || []).map((w) => ({
     id: w.id,
     title: w.title,
     x: (w.x - physWork.x) * scaleX,
@@ -86,13 +120,41 @@ function mapPhysicalFrameToOverlay(rawFrame) {
       x2: (s.x2 - physWork.x) * scaleX
     }))
   }));
+
+  const icons = (rawFrame.icons || []).map((ic) => ({
+    id: ic.id,
+    name: ic.name,
+    x: (ic.x - physWork.x) * scaleX,
+    y: (ic.y - physWork.y) * scaleY,
+    w: ic.w * scaleX,
+    h: ic.h * scaleY
+  }));
+
+  const iconDrag = rawFrame.iconDrag
+    ? {
+        id: rawFrame.iconDrag.id,
+        dx: rawFrame.iconDrag.dx * scaleX,
+        dy: rawFrame.iconDrag.dy * scaleY,
+        offsetX: rawFrame.iconDrag.offsetX * scaleX,
+        offsetY: rawFrame.iconDrag.offsetY * scaleY
+      }
+    : null;
+
+  return { windows, icons, iconDrag };
 }
 
 function startWindowTracker() {
   const exePath = path.join(__dirname, 'tracker', 'bin', 'Release', 'net10.0-windows', 'WindowTracker.exe');
   if (!fs.existsSync(exePath)) {
     console.error('[WindowTracker] Derlenmiş EXE bulunamadı:', exePath);
-    latestWindowsPayload = { connected: false, windows: [], timestamp: Date.now() };
+    latestWindowsPayload = {
+      connected: false,
+      desktopMode: true,
+      hasFullscreenOrMaximized: false,
+      windows: [],
+      icons: [],
+      timestamp: Date.now()
+    };
     broadcastWindows();
     return;
   }
@@ -123,12 +185,27 @@ function startWindowTracker() {
 
       try {
         const parsed = JSON.parse(line);
+        const prevDesktopMode = latestWindowsPayload.desktopMode;
         const mapped = mapPhysicalFrameToOverlay(parsed);
+
         latestWindowsPayload = {
           connected: true,
-          windows: mapped,
+          desktopMode: Boolean(parsed.desktopMode),
+          hasFullscreenOrMaximized: Boolean(parsed.hasFullscreenOrMaximized),
+          windows: mapped.windows,
+          icons: mapped.icons,
+          iconDrag: mapped.iconDrag,
           timestamp: Date.now()
         };
+
+        const transitionedToDesktop = !prevDesktopMode && latestWindowsPayload.desktopMode;
+        syncOverlayVisibility(transitionedToDesktop);
+
+        // Win+D geçiş animasyonundan sonra overlay'in kesinlikle masaüstü üstünde kalmasını garanti et
+        if (transitionedToDesktop && shouldOverlayBeShown()) {
+          setTimeout(() => syncOverlayVisibility(true), 220);
+        }
+
         broadcastWindows();
       } catch (err) {
         console.error('[WindowTracker] JSON ayrıştırma hatası:', err.message);
@@ -143,7 +220,14 @@ function startWindowTracker() {
 
   trackerProc.on('exit', (code) => {
     trackerProc = null;
-    latestWindowsPayload = { connected: false, windows: [], timestamp: Date.now() };
+    latestWindowsPayload = {
+      connected: false,
+      desktopMode: true,
+      hasFullscreenOrMaximized: false,
+      windows: [],
+      icons: [],
+      timestamp: Date.now()
+    };
     broadcastWindows();
     if (!isQuitting) {
       console.warn(`[WindowTracker] Beklenmedik şekilde kapandı (kod: ${code}), 2 sn sonra yeniden başlatılacak.`);
@@ -195,19 +279,23 @@ function createOverlayWindow() {
     }
   });
 
-  // Tüm fare tıklamalarını altındaki masaüstüne ve açık pencerelere geçir
   overlayWindow.setIgnoreMouseEvents(true, { forward: true });
   overlayWindow.setAlwaysOnTop(true, 'screen-saver');
 
   overlayWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
   overlayWindow.once('ready-to-show', () => {
-    if (appState.visible) {
-      overlayWindow.showInactive();
-    }
+    syncOverlayVisibility(true);
     broadcastState();
     broadcastWindows();
     overlayWindow.webContents.send('display:metrics', getPrimaryMetrics());
+  });
+
+  // Win+D basıldığında Windows overlay'i küçültmeye çalışırsa anında geri getir
+  overlayWindow.on('minimize', () => {
+    if (shouldOverlayBeShown()) {
+      setTimeout(() => syncOverlayVisibility(true), 60);
+    }
   });
 
   overlayWindow.on('closed', () => {
@@ -218,7 +306,7 @@ function createOverlayWindow() {
 function buildTrayMenu() {
   return Menu.buildFromTemplate([
     {
-      label: '❄ 2027 Kış Masaüstü (Faz 2)',
+      label: '❄ 2027 Kış Masaüstü (Faz 3)',
       enabled: false
     },
     { type: 'separator' },
@@ -228,14 +316,17 @@ function buildTrayMenu() {
       checked: appState.visible,
       click: (item) => {
         appState.visible = item.checked;
-        if (overlayWindow && !overlayWindow.isDestroyed()) {
-          if (appState.visible) {
-            overlayWindow.showInactive();
-            overlayWindow.setAlwaysOnTop(true, 'screen-saver');
-          } else {
-            overlayWindow.hide();
-          }
-        }
+        syncOverlayVisibility(true);
+        broadcastState();
+      }
+    },
+    {
+      label: 'Yalnızca Masaüstünde Yağ (Tam Ekranda Gizle)',
+      type: 'checkbox',
+      checked: appState.desktopOnlyMode,
+      click: (item) => {
+        appState.desktopOnlyMode = item.checked;
+        syncOverlayVisibility(true);
         broadcastState();
       }
     },
@@ -281,7 +372,7 @@ function buildTrayMenu() {
       ]
     },
     {
-      label: 'Pencere Üstü Kar Birikmesi',
+      label: 'Pencere ve Simge Üstü Kar Birikmesi',
       type: 'checkbox',
       checked: appState.windowSnowEnabled,
       click: (item) => {
@@ -307,9 +398,17 @@ function buildTrayMenu() {
         broadcastState();
       }
     },
+    {
+      label: 'Biriken Karları Temizle',
+      click: () => {
+        if (overlayWindow && !overlayWindow.isDestroyed()) {
+          overlayWindow.webContents.send('app:action', { type: 'clear-window-snow' });
+        }
+      }
+    },
     { type: 'separator' },
     {
-      label: 'Faz 2 Pencere Takip Önizlemesi',
+      label: 'Pencere ve Simge Çizgilerini Göster (Debug)',
       type: 'checkbox',
       checked: appState.showTrackerPreview,
       click: (item) => {
@@ -344,14 +443,7 @@ function createTray() {
 
   tray.on('double-click', () => {
     appState.visible = !appState.visible;
-    if (overlayWindow && !overlayWindow.isDestroyed()) {
-      if (appState.visible) {
-        overlayWindow.showInactive();
-        overlayWindow.setAlwaysOnTop(true, 'screen-saver');
-      } else {
-        overlayWindow.hide();
-      }
-    }
+    syncOverlayVisibility(true);
     tray.setContextMenu(buildTrayMenu());
     broadcastState();
   });

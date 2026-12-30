@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Accessibility;
 
 namespace WindowTracker;
 
@@ -16,7 +17,6 @@ internal static class Program
 
     private const uint WS_EX_TOOLWINDOW = 0x00000080;
     private const uint WS_EX_TRANSPARENT = 0x00000020;
-    private const uint WS_EX_NOACTIVATE = 0x08000000;
     private const uint WS_EX_LAYERED = 0x00080000;
 
     private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
@@ -24,7 +24,10 @@ internal static class Program
 
     private const uint MONITOR_DEFAULTTOPRIMARY = 1;
     private const uint LWA_ALPHA = 0x00000002;
+    private const uint OBJID_CLIENT = 0xFFFFFFFCu;
+    private const int VK_LBUTTON = 0x01;
 
+    private static readonly Guid IID_IAccessible = new("618736E0-3C3D-11CF-810C-00AA00389B71");
     private static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new(-4);
 
     private static readonly HashSet<string> IgnoredClasses = new(StringComparer.OrdinalIgnoreCase)
@@ -82,6 +85,12 @@ internal static class Program
     [DllImport("user32.dll")]
     private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr FindWindow(string? lpClassName, string? lpWindowName);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr FindWindowEx(IntPtr hWndParent, IntPtr hWndChildAfter, string? lpszClass, string? lpszWindow);
+
     [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(IntPtr hWnd);
 
@@ -93,6 +102,12 @@ internal static class Program
 
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out POINT lpPoint);
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
     private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
@@ -124,6 +139,26 @@ internal static class Program
     [DllImport("dwmapi.dll")]
     private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
 
+    [DllImport("oleacc.dll")]
+    private static extern int AccessibleObjectFromWindow(
+        IntPtr hwnd,
+        uint dwId,
+        ref Guid riid,
+        [MarshalAs(UnmanagedType.Interface)] out object ppvObject);
+
+    private sealed record CachedIcon(
+        string Id,
+        string Name,
+        int X,
+        int Y,
+        int W,
+        int H,
+        int RawX,
+        int RawY,
+        int RawW,
+        int RawH
+    );
+
     private sealed record SegmentDto(
         [property: JsonPropertyName("x1")] int X1,
         [property: JsonPropertyName("x2")] int X2
@@ -141,9 +176,21 @@ internal static class Program
         [property: JsonPropertyName("segments")] List<SegmentDto> Segments
     );
 
-    private sealed record FrameDto(
-        [property: JsonPropertyName("workArea")] WorkAreaDto WorkArea,
-        [property: JsonPropertyName("windows")] List<WindowDto> Windows
+    private sealed record DesktopIconDto(
+        [property: JsonPropertyName("id")] string Id,
+        [property: JsonPropertyName("name")] string Name,
+        [property: JsonPropertyName("x")] int X,
+        [property: JsonPropertyName("y")] int Y,
+        [property: JsonPropertyName("w")] int W,
+        [property: JsonPropertyName("h")] int H
+    );
+
+    private sealed record IconDragDto(
+        [property: JsonPropertyName("id")] string Id,
+        [property: JsonPropertyName("dx")] int Dx,
+        [property: JsonPropertyName("dy")] int Dy,
+        [property: JsonPropertyName("offsetX")] int OffsetX,
+        [property: JsonPropertyName("offsetY")] int OffsetY
     );
 
     private sealed record WorkAreaDto(
@@ -153,11 +200,31 @@ internal static class Program
         [property: JsonPropertyName("h")] int H
     );
 
+    private sealed record FrameDto(
+        [property: JsonPropertyName("workArea")] WorkAreaDto WorkArea,
+        [property: JsonPropertyName("desktopMode")] bool DesktopMode,
+        [property: JsonPropertyName("hasFullscreenOrMaximized")] bool HasFullscreenOrMaximized,
+        [property: JsonPropertyName("windows")] List<WindowDto> Windows,
+        [property: JsonPropertyName("icons")] List<DesktopIconDto> Icons,
+        [property: JsonPropertyName("iconDrag")] IconDragDto? IconDrag
+    );
+
+    private static List<CachedIcon> _cachedIcons = new();
+    private static long _lastIconRefreshMs = -10000;
+    private static long _pendingDropRefreshAtMs = -1;
+    private static readonly Stopwatch Uptime = Stopwatch.StartNew();
+
+    // Masaüstü simge sürükleme / sallama takip durumu
+    private static bool _wasLeftMouseDown = false;
+    private static string? _draggedIconId = null;
+    private static POINT _dragStartCursor;
+    private static POINT _lastDragCursor;
+
+    [STAThread]
     public static void Main(string[] args)
     {
         Console.OutputEncoding = Encoding.UTF8;
 
-        // Per-Monitor V2 DPI farkındalığı: DWM koordinatlarının gerçek fiziksel piksel olmasını sağlar
         try
         {
             SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -250,6 +317,115 @@ internal static class Program
         }
     }
 
+    private static (IntPtr desktopHost, IntPtr listView) FindDesktopHandles()
+    {
+        IntPtr progman = FindWindow("Progman", null);
+        IntPtr defView = progman != IntPtr.Zero
+            ? FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null)
+            : IntPtr.Zero;
+        IntPtr host = progman;
+
+        if (defView == IntPtr.Zero)
+        {
+            IntPtr worker = IntPtr.Zero;
+            while ((worker = FindWindowEx(IntPtr.Zero, worker, "WorkerW", null)) != IntPtr.Zero)
+            {
+                defView = FindWindowEx(worker, IntPtr.Zero, "SHELLDLL_DefView", null);
+                if (defView != IntPtr.Zero)
+                {
+                    host = worker;
+                    break;
+                }
+            }
+        }
+
+        IntPtr listView = defView != IntPtr.Zero
+            ? FindWindowEx(defView, IntPtr.Zero, "SysListView32", "FolderView")
+            : IntPtr.Zero;
+
+        return (host, listView);
+    }
+
+    private static List<CachedIcon> ReadDesktopIcons(IntPtr listView, RECT work)
+    {
+        var icons = new List<CachedIcon>();
+        if (listView == IntPtr.Zero || !IsWindowVisible(listView))
+        {
+            return icons;
+        }
+
+        try
+        {
+            Guid iid = IID_IAccessible;
+            int hr = AccessibleObjectFromWindow(listView, OBJID_CLIENT, ref iid, out object obj);
+            if (hr != 0 || obj is not IAccessible acc)
+            {
+                return icons;
+            }
+
+            int count = acc.accChildCount;
+            if (count <= 0 || count > 400)
+            {
+                return icons;
+            }
+
+            var nameCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+            for (int i = 1; i <= count; i++)
+            {
+                try
+                {
+                    acc.accLocation(out int x, out int y, out int w, out int h, i);
+                    if (w < 20 || h < 20) continue;
+                    if (x + w <= work.Left || x >= work.Right || y + h <= work.Top || y >= work.Bottom) continue;
+
+                    string name = "";
+                    try
+                    {
+                        name = acc.get_accName(i) ?? "";
+                    }
+                    catch
+                    {
+                        name = $"icon-{i}";
+                    }
+
+                    // Kararlı kimlik: simge taşındığında da aynı ID'yi korur ki kar birikintisi takip edilsin
+                    nameCounts.TryGetValue(name, out int occ);
+                    nameCounts[name] = occ + 1;
+                    string stableId = occ == 0 ? name : $"{name}#{occ}";
+
+                    int padX = Math.Min(12, Math.Max(4, w / 6));
+                    int iconX = Math.Max(work.Left, x + padX);
+                    int iconW = Math.Max(22, w - padX * 2);
+                    int iconY = Math.Max(work.Top + 2, y + 4);
+
+                    icons.Add(new CachedIcon(
+                        Id: stableId,
+                        Name: name.Length > 32 ? name[..29] + "..." : name,
+                        X: iconX,
+                        Y: iconY,
+                        W: iconW,
+                        H: h,
+                        RawX: x,
+                        RawY: y,
+                        RawW: w,
+                        RawH: h
+                    ));
+                }
+                catch
+                {
+                    // Tekil simge okunamazsa devam et
+                }
+            }
+        }
+        catch
+        {
+            // Accessibility erişimi geçici olarak başarısız olursa sessizce devam et
+        }
+
+        return icons;
+    }
+
     private static RECT GetPrimaryWorkArea()
     {
         var hMon = MonitorFromPoint(new POINT { X = 0, Y = 0 }, MONITOR_DEFAULTTOPRIMARY);
@@ -273,17 +449,40 @@ internal static class Program
         return GetWindowRect(hWnd, out rect) && rect.Width > 0 && rect.Height > 0;
     }
 
+    private static bool IsPointInAnyRect(int px, int py, List<RECT> rects)
+    {
+        foreach (var r in rects)
+        {
+            if (px >= r.Left && px <= r.Right && py >= r.Top && py <= r.Bottom)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static FrameDto CaptureFrame(uint ignorePid, uint selfPid, bool dumpDiag = false)
     {
         var work = GetPrimaryWorkArea();
+        var (desktopHost, listView) = FindDesktopHandles();
         var occluders = new List<RECT>(32);
         var windows = new List<WindowDto>(24);
         var classBuf = new StringBuilder(128);
         var titleBuf = new StringBuilder(256);
         int zIndex = 0;
+        bool hasFullscreenOrMaximized = false;
 
         EnumWindows((hWnd, _) =>
         {
+            if (desktopHost != IntPtr.Zero && hWnd == desktopHost)
+            {
+                if (dumpDiag)
+                {
+                    Console.Error.WriteLine($"[STOP] Reached Desktop Host (hWnd={hWnd}) at Z={zIndex}");
+                }
+                return false;
+            }
+
             if (!IsWindowVisible(hWnd) || IsIconic(hWnd))
             {
                 return true;
@@ -307,11 +506,11 @@ internal static class Program
                 return true;
             }
 
-            // Tıklama geçiren overlay veya görünmez (alpha=0) yardımcı katmanları atla
             if ((exStyle & WS_EX_TRANSPARENT) != 0)
             {
                 return true;
             }
+
             if ((exStyle & WS_EX_LAYERED) != 0 &&
                 GetLayeredWindowAttributes(hWnd, out uint _, out byte alpha, out uint flags) &&
                 (flags & LWA_ALPHA) != 0 && alpha < 25)
@@ -319,7 +518,6 @@ internal static class Program
                 return true;
             }
 
-            // Gizlenmiş (cloaked) UWP / sanal masaüstü pencerelerini atla
             if (DwmGetWindowAttribute(hWnd, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0)
             {
                 return true;
@@ -349,24 +547,34 @@ internal static class Program
                 return true;
             }
 
-            // Ana monitör çalışma alanıyla hiç kesişmeyen pencereleri atla
             if (rect.Right <= work.Left || rect.Left >= work.Right ||
                 rect.Bottom <= work.Top || rect.Top >= work.Bottom)
             {
                 return true;
             }
 
+            double coverRatio =
+                (double)(Math.Min(rect.Right, work.Right) - Math.Max(rect.Left, work.Left)) *
+                (Math.Min(rect.Bottom, work.Bottom) - Math.Max(rect.Top, work.Top)) /
+                Math.Max(1.0, (double)work.Width * work.Height);
+
             bool isMaximized = IsZoomed(hWnd) ||
-                (rect.Left <= work.Left + 2 && rect.Top <= work.Top + 2 && rect.Right >= work.Right - 2);
+                coverRatio >= 0.88 ||
+                (rect.Left <= work.Left + 4 && rect.Top <= work.Top + 4 &&
+                 rect.Right >= work.Right - 4 && rect.Bottom >= work.Bottom - 20);
+
+            if (isMaximized)
+            {
+                hasFullscreenOrMaximized = true;
+            }
 
             if (dumpDiag)
             {
                 titleBuf.Clear();
                 GetWindowText(hWnd, titleBuf, titleBuf.Capacity);
-                Console.Error.WriteLine($"[Z={zIndex}] pid={pid} max={isMaximized} rect=({rect.Left},{rect.Top},{rect.Right},{rect.Bottom}) class={className} title={titleBuf}");
+                Console.Error.WriteLine($"[Z={zIndex}] pid={pid} max={isMaximized} cover={coverRatio:F2} rect=({rect.Left},{rect.Top},{rect.Right},{rect.Bottom}) class={className} title={titleBuf}");
             }
 
-            // Üst kenar kar alabilir mi? (Ekranın en üst kenarına yapışık değilse ve alt sınırın üstündeyse)
             var visibleSegments = new List<SegmentDto>();
             if (!isMaximized && rect.Top >= work.Top + 6 && rect.Top <= work.Bottom - 20)
             {
@@ -378,7 +586,6 @@ internal static class Program
 
                     foreach (var occ in occluders)
                     {
-                        // Ön plandaki pencere, bu pencerenin üst kenarını (ve kar şapkası alanını) örtüyor mu?
                         if (occ.Top <= rect.Top + 4 && occ.Bottom >= rect.Top - 12)
                         {
                             intervals = SubtractInterval(intervals, occ.Left, occ.Right);
@@ -399,7 +606,6 @@ internal static class Program
                 }
             }
 
-            // Bu pencereyi de arkasındaki pencereleri örtmesi için occluder listesine ekle
             occluders.Add(rect);
 
             if (visibleSegments.Count > 0)
@@ -429,9 +635,131 @@ internal static class Program
             return true;
         }, IntPtr.Zero);
 
+        bool desktopMode = !hasFullscreenOrMaximized;
+        var visibleIcons = new List<DesktopIconDto>();
+        IconDragDto? activeIconDrag = null;
+
+        if (desktopMode)
+        {
+            long nowMs = Uptime.ElapsedMilliseconds;
+            bool leftDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+            bool hasCursor = GetCursorPos(out POINT cursor);
+
+            bool shouldRefreshIcons =
+                (nowMs - _lastIconRefreshMs >= 1000 && !leftDown) ||
+                (_pendingDropRefreshAtMs > 0 && nowMs >= _pendingDropRefreshAtMs) ||
+                dumpDiag;
+
+            if (shouldRefreshIcons)
+            {
+                _cachedIcons = ReadDesktopIcons(listView, work);
+                _lastIconRefreshMs = nowMs;
+                if (_pendingDropRefreshAtMs > 0 && nowMs >= _pendingDropRefreshAtMs)
+                {
+                    _pendingDropRefreshAtMs = -1;
+                }
+            }
+
+            // Sürükleme / sallama başlangıcı ve devamı takibi
+            if (hasCursor)
+            {
+                if (leftDown && !_wasLeftMouseDown)
+                {
+                    _draggedIconId = null;
+                    if (!IsPointInAnyRect(cursor.X, cursor.Y, occluders))
+                    {
+                        foreach (var ic in _cachedIcons)
+                        {
+                            if (cursor.X >= ic.RawX && cursor.X <= ic.RawX + ic.RawW &&
+                                cursor.Y >= ic.RawY && cursor.Y <= ic.RawY + ic.RawH)
+                            {
+                                _draggedIconId = ic.Id;
+                                _dragStartCursor = cursor;
+                                _lastDragCursor = cursor;
+                                break;
+                            }
+                        }
+                    }
+                }
+                else if (leftDown && _draggedIconId != null)
+                {
+                    int dx = cursor.X - _lastDragCursor.X;
+                    int dy = cursor.Y - _lastDragCursor.Y;
+                    int offsetX = cursor.X - _dragStartCursor.X;
+                    int offsetY = cursor.Y - _dragStartCursor.Y;
+                    _lastDragCursor = cursor;
+
+                    // Fare en az birkaç piksel hareket ettiyse aktif simge sürükleme/sallama bildir
+                    if (Math.Abs(offsetX) > 3 || Math.Abs(offsetY) > 3 || Math.Abs(dx) > 1 || Math.Abs(dy) > 1)
+                    {
+                        activeIconDrag = new IconDragDto(
+                            Id: _draggedIconId,
+                            Dx: dx,
+                            Dy: dy,
+                            OffsetX: offsetX,
+                            OffsetY: offsetY
+                        );
+                    }
+                }
+                else if (!leftDown && _wasLeftMouseDown && _draggedIconId != null)
+                {
+                    // Simge bırakıldı -> yeni konumunu anında ve 140 ms sonra tazele
+                    _draggedIconId = null;
+                    _cachedIcons = ReadDesktopIcons(listView, work);
+                    _lastIconRefreshMs = nowMs;
+                    _pendingDropRefreshAtMs = nowMs + 140;
+                }
+            }
+
+            _wasLeftMouseDown = leftDown;
+
+            foreach (var icon in _cachedIcons)
+            {
+                int centerX = icon.X + icon.W / 2;
+                int topY = icon.Y;
+                bool occluded = false;
+
+                foreach (var occ in occluders)
+                {
+                    if (centerX >= occ.Left && centerX <= occ.Right &&
+                        topY >= occ.Top - 8 && topY <= occ.Bottom)
+                    {
+                        occluded = true;
+                        break;
+                    }
+                }
+
+                if (!occluded)
+                {
+                    visibleIcons.Add(new DesktopIconDto(
+                        Id: icon.Id,
+                        Name: icon.Name,
+                        X: icon.X,
+                        Y: icon.Y,
+                        W: icon.W,
+                        H: icon.H
+                    ));
+                }
+            }
+        }
+        else
+        {
+            _draggedIconId = null;
+            _wasLeftMouseDown = false;
+        }
+
+        if (dumpDiag)
+        {
+            Console.Error.WriteLine($"[SUMMARY] desktopMode={desktopMode} hasMax={hasFullscreenOrMaximized} windows={windows.Count} visibleIcons={visibleIcons.Count}");
+        }
+
         return new FrameDto(
             WorkArea: new WorkAreaDto(work.Left, work.Top, work.Width, work.Height),
-            Windows: windows
+            DesktopMode: desktopMode,
+            HasFullscreenOrMaximized: hasFullscreenOrMaximized,
+            Windows: windows,
+            Icons: visibleIcons,
+            IconDrag: activeIconDrag
         );
     }
 
