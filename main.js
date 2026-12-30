@@ -457,7 +457,7 @@ function createOverlayWindow() {
     maximizable: false,
     fullscreenable: false,
     skipTaskbar: true,
-    focusable: true,
+    focusable: false,
     alwaysOnTop: true,
     show: false,
     webPreferences: {
