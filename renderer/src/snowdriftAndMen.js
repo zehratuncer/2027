@@ -183,19 +183,20 @@
       if (cmd === 'snow-fountain') {
         const box = this._getSnowmanBox(sm);
         sm.hopAnim = 0.85;
-        // Kardan adam neşeyle etrafa kar tozu ve küçük kar taneleri fırlatır!
-        this._spawnMagicBurst(box.anchorX, box.anchorY - box.h * 0.55, 36);
-        for (let k = 0; k < 3; k++) {
-          const ang = -Math.PI * (0.28 + Math.random() * 0.44);
-          const spd = 420 + Math.random() * 240;
+        // Kardan adam neşeyle etrafa kar tozu ve küçük kartopları fırlatır!
+        this._spawnMagicBurst(box.anchorX, box.anchorY - box.h * 0.65, 36);
+        for (let k = 0; k < 4; k++) {
+          const ang = -Math.PI * (0.22 + Math.random() * 0.56);
+          const spd = 460 + Math.random() * 260;
           this.snowballs.push({
             id: this.nextId++,
-            x: box.anchorX + (Math.random() - 0.5) * 16,
-            y: box.anchorY - box.h * 0.55,
-            r: 10 + Math.random() * 5,
+            x: box.anchorX + (Math.random() - 0.5) * 20,
+            y: box.anchorY - box.h * 0.72,
+            r: 9 + Math.random() * 5,
             vx: Math.cos(ang) * spd,
             vy: Math.sin(ang) * spd,
             rollAngle: 0,
+            ignoreSnowmanId: sm.id,
             state: 'flying'
           });
         }
@@ -897,9 +898,11 @@
         }
 
         // Hızlı fırlatılan kartopu bir kardan adama çarparsa komik şaşkın sallanma tepkisi!
+        const speed = Math.hypot(b.vx, b.vy);
         let hitSnowman = false;
         if (speed > 230) {
           for (const sm of this.snowmen) {
+            if (b.ignoreSnowmanId && sm.id === b.ignoreSnowmanId) continue;
             const box = this._getSnowmanBox(sm);
             if (b.x >= box.x + box.w * 0.16 && b.x <= box.x + box.w * 0.84 &&
                 b.y >= box.y + box.h * 0.12 && b.y <= box.y + box.h * 0.92) {
@@ -916,7 +919,6 @@
         if (hitSnowman) continue;
 
         // Açık pencerelere hızlı kartopu çarparsa patlasın!
-        const speed = Math.hypot(b.vx, b.vy);
         let hitWindow = false;
         if (speed > 260 && activeWindows && activeWindows.length > 0) {
           for (const win of activeWindows) {
