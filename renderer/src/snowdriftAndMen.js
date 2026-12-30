@@ -1595,7 +1595,9 @@
           ctx.shadowOffsetY = 4;
         }
 
-        const useLayeredHat = rec.bodyLoaded && rec.hatLoaded && rec.bodyImg && rec.hatImg;
+        // Şapka hareketsizken gerçek alın gölgeli tek parça 3B görseli çiz;
+        // yalnızca şapka kalkarken/uçuşurken ayrı gövde + şapka katmanına geç!
+        const useLayeredHat = Boolean(sm.hatAnim) && rec.bodyLoaded && rec.hatLoaded && rec.bodyImg && rec.hatImg;
 
         if (useLayeredHat) {
           ctx.drawImage(rec.bodyImg, -box.w / 2, -box.h, box.w, box.h);
