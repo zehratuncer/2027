@@ -35,6 +35,7 @@ let latestWindowsPayload = {
   hasFullscreenOrMaximized: false,
   windows: [],
   icons: [],
+  iconDrag: null,
   timestamp: 0
 };
 
@@ -129,7 +130,17 @@ function mapPhysicalFrameToOverlay(rawFrame) {
     h: ic.h * scaleY
   }));
 
-  return { windows, icons };
+  const iconDrag = rawFrame.iconDrag
+    ? {
+        id: rawFrame.iconDrag.id,
+        dx: rawFrame.iconDrag.dx * scaleX,
+        dy: rawFrame.iconDrag.dy * scaleY,
+        offsetX: rawFrame.iconDrag.offsetX * scaleX,
+        offsetY: rawFrame.iconDrag.offsetY * scaleY
+      }
+    : null;
+
+  return { windows, icons, iconDrag };
 }
 
 function startWindowTracker() {
@@ -183,6 +194,7 @@ function startWindowTracker() {
           hasFullscreenOrMaximized: Boolean(parsed.hasFullscreenOrMaximized),
           windows: mapped.windows,
           icons: mapped.icons,
+          iconDrag: mapped.iconDrag,
           timestamp: Date.now()
         };
 

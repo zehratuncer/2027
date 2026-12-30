@@ -185,9 +185,10 @@
       }
     }
 
-    updateSceneTargets(windows, icons, now = performance.now()) {
+    updateSceneTargets(windows, icons, iconDrag = null, now = performance.now()) {
       this.activeWindows = windows || [];
       this.activeIcons = icons || [];
+      this.activeIconDrag = iconDrag;
       if (!this.windowSnowEnabled) return;
 
       // 1) Açık pencere üst kenarlarını güncelle
@@ -252,7 +253,7 @@
         }
       }
 
-      // 2) Masaüstü simge ve klasörlerini güncelle
+      // 2) Masaüstü simge ve klasörlerini güncelle (taşıma ve sallama fiziği dahil)
       const seenIconIds = new Set();
       for (const icon of this.activeIcons) {
         seenIconIds.add(icon.id);
@@ -266,14 +267,46 @@
             y: icon.y,
             w: icon.w,
             h: icon.h,
+            dragOffsetX: 0,
+            dragOffsetY: 0,
             bins: new Float32Array(targetBins)
           };
           this.iconCaps.set(icon.id, cap);
         } else {
+          // Simge bırakıldığında yeni koordinata atladıysa karın bir kısmı hareketten dökülsün
+          const moveDx = icon.x - cap.x;
+          const moveDy = icon.y - cap.y;
+          const moveDist = Math.hypot(moveDx, moveDy);
+          if (moveDist > 8) {
+            const dropShed = Math.min(0.65, Math.max(0.18, moveDist * 0.005));
+            this._releaseCapSnow(cap, dropShed, moveDx * 0.2, moveDy * 0.15, ICON_BIN_SIZE);
+          }
+
           cap.x = icon.x;
           cap.y = icon.y;
           cap.w = icon.w;
           cap.h = icon.h;
+        }
+
+        // Canlı sürükleme / sallama efekti: simge fareyle sallandıkça karlar anında dökülür!
+        if (iconDrag && iconDrag.id === icon.id) {
+          cap.dragOffsetX = iconDrag.offsetX;
+          cap.dragOffsetY = iconDrag.offsetY;
+
+          const speed = Math.hypot(iconDrag.dx, iconDrag.dy);
+          if (speed > 4) {
+            const shedRatio = Math.min(0.42, Math.max(0.08, (speed - 3) * 0.016));
+            // Kar parçacıklarını simgenin anlık sürüklendiği (hayalet) konumundan dök
+            const ghostCap = {
+              x: cap.x + cap.dragOffsetX,
+              y: cap.y + cap.dragOffsetY,
+              bins: cap.bins
+            };
+            this._releaseCapSnow(ghostCap, shedRatio, iconDrag.dx * 1.15, iconDrag.dy * 0.85, ICON_BIN_SIZE);
+          }
+        } else {
+          cap.dragOffsetX = 0;
+          cap.dragOffsetY = 0;
         }
       }
 
@@ -735,17 +768,21 @@
         const cap = this.iconCaps.get(icon.id);
         if (!cap || cap.bins.length < 2) continue;
 
+        // Simge sürükleniyorsa kalan kar şapkası da anlık olarak simgenin üstünde hareket etsin
+        const drawX = cap.x + (cap.dragOffsetX || 0);
+        const drawY = icon.y + (cap.dragOffsetY || 0);
+
         this._drawSnowCapStrip(
           ctx,
-          cap.x,
-          icon.y,
+          drawX,
+          drawY,
           cap.bins,
           0,
           cap.bins.length - 1,
           ICON_BIN_SIZE,
           MAX_ICON_SNOW,
-          icon.x - 1,
-          icon.x + icon.w + 1,
+          drawX - 1,
+          drawX + icon.w + 1,
           true
         );
       }

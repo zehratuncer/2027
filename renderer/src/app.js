@@ -179,7 +179,7 @@
 
       state = { ...state, ...initial.state };
       trackerData = initialWindows || trackerData;
-      snowEngine.updateSceneTargets(trackerData.windows, trackerData.icons, performance.now());
+      snowEngine.updateSceneTargets(trackerData.windows, trackerData.icons, trackerData.iconDrag, performance.now());
       applyState();
 
       window.winterAPI.onStateChange((nextState) => {
@@ -193,7 +193,7 @@
 
       window.winterAPI.onWindowsUpdate((payload) => {
         trackerData = payload;
-        snowEngine.updateSceneTargets(trackerData.windows, trackerData.icons, performance.now());
+        snowEngine.updateSceneTargets(trackerData.windows, trackerData.icons, trackerData.iconDrag, performance.now());
         applyState();
       });
 
