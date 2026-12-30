@@ -17,6 +17,7 @@ let tray = null;
 let trackerProc = null;
 let isQuitting = false;
 let lastAppliedVisibility = null;
+let isOverlayInteractive = false;
 
 const appState = {
   visible: true,
@@ -74,6 +75,8 @@ function syncOverlayVisibility(forceReassert = false) {
     overlayWindow.showInactive();
     overlayWindow.setAlwaysOnTop(true, 'screen-saver');
   } else {
+    isOverlayInteractive = false;
+    overlayWindow.setIgnoreMouseEvents(true, { forward: true });
     overlayWindow.hide();
   }
 }
@@ -416,6 +419,14 @@ function buildTrayMenu() {
         }
       }
     },
+    {
+      label: 'Kardan Adamları Başlangıç Konumuna Al',
+      click: () => {
+        if (overlayWindow && !overlayWindow.isDestroyed()) {
+          overlayWindow.webContents.send('app:action', { type: 'reset-snowmen' });
+        }
+      }
+    },
     { type: 'separator' },
     {
       label: 'Pencere ve Simge Çizgilerini Göster (Debug)',
@@ -465,6 +476,19 @@ ipcMain.handle('state:get', () => ({
 }));
 
 ipcMain.handle('windows:get', () => latestWindowsPayload);
+
+// Fare kardan adam, kar topu veya alt kar birikintisinin üstündeyken etkileşimi aç; diğer yerlerde tıklama geçir
+ipcMain.on('overlay:set-interactive', (_event, interactive) => {
+  if (!overlayWindow || overlayWindow.isDestroyed()) return;
+  const next = Boolean(interactive) && shouldOverlayBeShown();
+  if (next === isOverlayInteractive) return;
+  isOverlayInteractive = next;
+  if (next) {
+    overlayWindow.setIgnoreMouseEvents(false);
+  } else {
+    overlayWindow.setIgnoreMouseEvents(true, { forward: true });
+  }
+});
 
 app.whenReady().then(() => {
   createOverlayWindow();

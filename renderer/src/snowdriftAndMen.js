@@ -2,83 +2,117 @@
   const DRIFT_BIN_SIZE = 6;
   const MAX_LIVE_SNOW = 82;
 
+  const MIN_SNOWBALL_R = 10;
+  const MAX_SNOWBALL_R = 46;
+  const STACK_BASE_MIN_R = 22;
+  const STACK_TOP_MIN_R = 15;
+  const MAX_SNOWBALLS = 20;
+  const MAX_SNOWMEN = 14;
+
+  const SNOWMAN_CATALOG = [
+    { key: 'classic', src: './assets/snowman_classic.png' },
+    { key: 'beanie', src: './assets/snowman_beanie.png' },
+    { key: 'small', src: './assets/snowman_small.png' }
+  ];
+
   class SnowdriftAndMen {
     constructor(options = {}) {
       this.width = options.width || window.innerWidth;
       this.height = options.height || window.innerHeight;
       this.enabled = true;
       this.time = 0;
+      this.onSnowmanCreated = options.onSnowmanCreated || null;
 
-      // Faz 5 havai fişek ışık yansıması kancası (r, g, b, intensity 0..1)
+      // Faz 5 havai fişek ışık yansıması kancası
       this.ambientFlash = { r: 255, g: 180, b: 120, intensity: 0 };
 
-      // Varsayılan statik kar birikintisi yok: tamamen 0'dan başlayıp yağan karla canlı birikir!
+      // 0'dan başlayıp yağan karla canlı biriken alt kar örtüsü
       this.liveDrift = new Float32Array(0);
       this.glints = [];
 
-      // 3 gerçekçi kardan adam konfigürasyonu
-      this.snowmen = [
-        {
-          key: 'classic',
-          src: './assets/snowman_classic.png',
-          img: null,
-          loaded: false,
-          xFrac: 0.23,
-          sizeScale: 1.08,
-          swayAmp: 0.0085,
-          swaySpeed: 0.95,
-          swayPhase: 0.2
-        },
-        {
-          key: 'beanie',
-          src: './assets/snowman_beanie.png',
-          img: null,
-          loaded: false,
-          xFrac: 0.765,
-          sizeScale: 0.98,
-          swayAmp: 0.010,
-          swaySpeed: 1.1,
-          swayPhase: 2.1
-        },
-        {
-          key: 'small',
-          src: './assets/snowman_small.png',
-          img: null,
-          loaded: false,
-          xFrac: 0.872,
-          sizeScale: 0.72,
-          swayAmp: 0.012,
-          swaySpeed: 1.32,
-          swayPhase: 4.0
-        }
-      ];
+      // Etkileşimli nesneler
+      this.images = {};
+      this.snowmen = [];
+      this.snowballs = [];
+      this.burstParticles = [];
+      this.nextId = 1;
+      this.nextBuiltCatalogIdx = 0;
 
-      this._loadSnowmanImages();
+      // Fare sürükleme & hedefleme durumu
+      this.dragState = null; // { type: 'snowman'|'snowball', item, offsetX, offsetY, lastX, lastY, vx, vy, stackTarget }
+      this.hoverState = null; // { type: 'snowman'|'snowball'|'drift', item }
+
+      this._loadCatalogImages();
       this._rebuildDrifts();
+      this._initDefaultSnowmen();
     }
 
-    _loadSnowmanImages() {
-      for (const sm of this.snowmen) {
+    _loadCatalogImages() {
+      for (const entry of SNOWMAN_CATALOG) {
+        const record = { img: null, loaded: false };
         const img = new Image();
         img.onload = () => {
-          sm.img = img;
-          sm.loaded = true;
+          record.img = img;
+          record.loaded = true;
         };
-        img.onerror = () => {
-          sm.loaded = false;
-        };
-        img.src = sm.src;
+        img.src = entry.src;
+        this.images[entry.key] = record;
       }
     }
 
+    _initDefaultSnowmen() {
+      this.snowmen = [
+        this._makeSnowman('classic', this.width * 0.23, this.height + 4, 1.08, true, 0.2),
+        this._makeSnowman('beanie', this.width * 0.765, this.height + 4, 0.98, true, 2.1),
+        this._makeSnowman('small', this.width * 0.872, this.height + 4, 0.72, true, 4.0)
+      ];
+    }
+
+    _makeSnowman(key, x, y, sizeScale, grounded = true, swayPhase = Math.random() * Math.PI * 2, popAnim = 0) {
+      return {
+        id: this.nextId++,
+        key,
+        x,
+        y,
+        xFrac: x / Math.max(1, this.width),
+        sizeScale,
+        grounded,
+        swayAmp: key === 'small' ? 0.012 : 0.009,
+        swaySpeed: key === 'small' ? 1.28 : 1.0,
+        swayPhase,
+        dragTilt: 0,
+        popAnim
+      };
+    }
+
+    resetSnowmen() {
+      this.dragState = null;
+      this.snowballs = [];
+      this._initDefaultSnowmen();
+    }
+
     resize(width, height) {
+      const prevW = Math.max(1, this.width);
       this.width = Math.max(1, width);
       this.height = Math.max(1, height);
       this._rebuildDrifts();
+
+      for (const sm of this.snowmen) {
+        sm.x = (sm.x / prevW) * this.width;
+        if (sm.grounded) {
+          sm.y = this._groundedAnchorY(sm.x);
+        } else {
+          sm.y = Math.min(this.height + 4, Math.max(40, sm.y));
+        }
+      }
     }
 
     setEnabled(enabled) {
       this.enabled = Boolean(enabled);
+      if (!this.enabled) {
+        this.dragState = null;
+        this.hoverState = null;
+      }
     }
 
     setAmbientFlash(r, g, b, intensity) {
@@ -90,6 +124,10 @@
 
     resetExtraSnow() {
       this.liveDrift.fill(0);
+    }
+
+    isDragging() {
+      return Boolean(this.dragState);
     }
 
     _rebuildDrifts() {
@@ -122,7 +160,6 @@
       const bin = Math.floor(hitX / DRIFT_BIN_SIZE);
       if (bin < 0 || bin >= this.liveDrift.length) return;
 
-      // Sadece yağan gerçek kar taneleriyle 0'dan canlı olarak birikir
       const amount = 0.62 + radius * 0.28;
       const kernel = [0.10, 0.28, 0.58, 0.86, 1.0, 0.86, 0.58, 0.28, 0.10];
       const half = 4;
@@ -139,6 +176,21 @@
       }
     }
 
+    _scoopSnow(centerX, depthAmount, spreadBins = 4) {
+      if (this.liveDrift.length === 0) return 0;
+      const bin = Math.floor(centerX / DRIFT_BIN_SIZE);
+      let scooped = 0;
+      for (let k = -spreadBins; k <= spreadBins; k++) {
+        const idx = bin + k;
+        if (idx < 0 || idx >= this.liveDrift.length) continue;
+        const falloff = Math.cos((k / (spreadBins + 1)) * (Math.PI / 2));
+        const take = Math.min(this.liveDrift[idx], depthAmount * falloff);
+        this.liveDrift[idx] -= take;
+        scooped += take;
+      }
+      return scooped;
+    }
+
     getSnowHeightAt(x) {
       if (this.liveDrift.length === 0) return 0;
       const idx = Math.min(
@@ -152,11 +204,402 @@
       return this.height - this.getSnowHeightAt(x);
     }
 
-    update(dt) {
+    _groundedAnchorY(x) {
+      const localSnow = this.getSnowHeightAt(x);
+      return this.height - Math.max(0, localSnow * 0.58) + 4;
+    }
+
+    _getSnowmanBox(sm) {
+      const rec = this.images[sm.key];
+      const baseHeight = Math.min(238, Math.max(150, this.height * 0.215));
+      const h = baseHeight * sm.sizeScale;
+      const aspect = (rec && rec.loaded && rec.img)
+        ? rec.img.naturalWidth / Math.max(1, rec.img.naturalHeight)
+        : 0.78;
+      const w = h * aspect;
+      const anchorY = (this.dragState && this.dragState.item === sm)
+        ? sm.y
+        : (sm.grounded ? this._groundedAnchorY(sm.x) : sm.y);
+      return {
+        x: sm.x - w / 2,
+        y: anchorY - h,
+        w,
+        h,
+        anchorX: sm.x,
+        anchorY
+      };
+    }
+
+    hitTest(px, py, activeWindows = []) {
+      if (!this.enabled) return null;
+
+      // 1) Kar topları (en üstte kolay tutulsun)
+      for (let i = this.snowballs.length - 1; i >= 0; i--) {
+        const b = this.snowballs[i];
+        const dist = Math.hypot(px - b.x, py - b.y);
+        if (dist <= b.r + 8) {
+          return { type: 'snowball', item: b };
+        }
+      }
+
+      // 2) Kardan adamlar (önce son oluşturulanlar / üsttekiler)
+      for (let i = this.snowmen.length - 1; i >= 0; i--) {
+        const sm = this.snowmen[i];
+        const box = this._getSnowmanBox(sm);
+        const padX = box.w * 0.14;
+        if (px >= box.x + padX && px <= box.x + box.w - padX &&
+            py >= box.y + 4 && py <= box.y + box.h) {
+          return { type: 'snowman', item: sm };
+        }
+      }
+
+      // 3) Yerde biriken kar örtüsü (açık bir pencere üstünü kapatmıyorsa avuçlanabilir)
+      const snowH = this.getSnowHeightAt(px);
+      if (snowH >= 5 && py >= this.height - snowH - 8 && py <= this.height) {
+        let coveredByWindow = false;
+        for (let i = 0; i < activeWindows.length; i++) {
+          const w = activeWindows[i];
+          if (px >= w.x && px <= w.x + w.w && py >= w.y && py <= w.y + w.h) {
+            coveredByWindow = true;
+            break;
+          }
+        }
+        if (!coveredByWindow) {
+          return { type: 'drift', item: null };
+        }
+      }
+
+      return null;
+    }
+
+    handlePointerMove(px, py, now = performance.now(), activeWindows = []) {
+      if (!this.enabled) return { interactive: false, cursor: 'default' };
+
+      if (this.dragState) {
+        const ds = this.dragState;
+        const dtMs = Math.max(8, now - ds.lastTime);
+        const dx = px - ds.lastX;
+        const dy = py - ds.lastY;
+
+        // Yumuşatılmış anlık fırlatma hızı (px/sn)
+        const instVx = (dx / dtMs) * 1000;
+        const instVy = (dy / dtMs) * 1000;
+        ds.vx = ds.vx * 0.55 + instVx * 0.45;
+        ds.vy = ds.vy * 0.55 + instVy * 0.45;
+        ds.lastX = px;
+        ds.lastY = py;
+        ds.lastTime = now;
+
+        if (ds.type === 'snowman') {
+          const sm = ds.item;
+          sm.x = Math.max(24, Math.min(this.width - 24, px + ds.offsetX));
+          sm.y = Math.max(60, Math.min(this.height + 8, py + ds.offsetY));
+          sm.grounded = false;
+          sm.dragTilt = Math.max(-0.22, Math.min(0.22, ds.vx * 0.00022));
+        } else if (ds.type === 'snowball') {
+          const b = ds.item;
+          b.x = Math.max(b.r, Math.min(this.width - b.r, px + ds.offsetX));
+          b.y = Math.max(b.r, Math.min(this.height - b.r * 0.4, py + ds.offsetY));
+          b.vx = 0;
+          b.vy = 0;
+          b.state = 'held';
+
+          // Yerde kar üzerinde sürükleniyorsa yuvarlanıp büyüsün!
+          const snowH = this.getSnowHeightAt(b.x);
+          const groundY = this.height - snowH;
+          const distFromSnow = groundY - (b.y + b.r);
+          const horizMove = Math.abs(dx);
+
+          if (horizMove > 0.6 && distFromSnow < 52 && snowH >= 1.5 && b.r < MAX_SNOWBALL_R) {
+            b.rollAngle += dx / Math.max(8, b.r);
+            const scooped = this._scoopSnow(b.x, Math.min(3.5, horizMove * 0.11), 3);
+            const growth = (horizMove * 0.055) + scooped * 0.045;
+            b.r = Math.min(MAX_SNOWBALL_R, b.r + growth);
+
+            // Yuvarlanırken hafif kar tozu kıvılcımı
+            if (Math.random() < 0.45) {
+              this._spawnPowder(b.x - Math.sign(dx) * b.r * 0.6, b.y + b.r * 0.7, -dx * 2.5, -35 - Math.random() * 40, 2);
+            }
+          } else {
+            b.rollAngle += dx * 0.025;
+          }
+
+          // Başka bir büyük kartopunun üstüne koymaya hazır mı?
+          ds.stackTarget = this._findStackTarget(b);
+        }
+
+        return { interactive: true, cursor: 'grabbing' };
+      }
+
+      const hit = this.hitTest(px, py, activeWindows);
+      this.hoverState = hit;
+      return {
+        interactive: Boolean(hit),
+        cursor: hit ? 'grab' : 'default'
+      };
+    }
+
+    handlePointerDown(px, py, now = performance.now(), activeWindows = []) {
+      if (!this.enabled) return false;
+
+      const hit = this.hitTest(px, py, activeWindows);
+      if (!hit) return false;
+
+      if (hit.type === 'snowman') {
+        const sm = hit.item;
+        const box = this._getSnowmanBox(sm);
+        sm.y = box.anchorY;
+        sm.grounded = false;
+        // Tutulan kardan adamı çizim sırasının en üstüne al
+        const idx = this.snowmen.indexOf(sm);
+        if (idx >= 0) {
+          this.snowmen.splice(idx, 1);
+          this.snowmen.push(sm);
+        }
+        this.dragState = {
+          type: 'snowman',
+          item: sm,
+          offsetX: sm.x - px,
+          offsetY: sm.y - py,
+          lastX: px,
+          lastY: py,
+          lastTime: now,
+          vx: 0,
+          vy: 0,
+          stackTarget: null
+        };
+        return true;
+      }
+
+      if (hit.type === 'snowball') {
+        const b = hit.item;
+        b.state = 'held';
+        b.vx = 0;
+        b.vy = 0;
+        const idx = this.snowballs.indexOf(b);
+        if (idx >= 0) {
+          this.snowballs.splice(idx, 1);
+          this.snowballs.push(b);
+        }
+        this.dragState = {
+          type: 'snowball',
+          item: b,
+          offsetX: b.x - px,
+          offsetY: b.y - py,
+          lastX: px,
+          lastY: py,
+          lastTime: now,
+          vx: 0,
+          vy: 0,
+          stackTarget: this._findStackTarget(b)
+        };
+        return true;
+      }
+
+      if (hit.type === 'drift') {
+        // Yerdeki kardan avuçlayıp taze bir kartopu oluştur!
+        const scooped = this._scoopSnow(px, 6.5, 4);
+        const initialR = Math.min(18, Math.max(MIN_SNOWBALL_R, 10 + scooped * 0.12));
+        const ball = {
+          id: this.nextId++,
+          x: px,
+          y: Math.min(py, this.height - initialR),
+          r: initialR,
+          vx: 0,
+          vy: 0,
+          rollAngle: Math.random() * Math.PI * 2,
+          state: 'held' // 'held' | 'flying' | 'resting'
+        };
+        this.snowballs.push(ball);
+        if (this.snowballs.length > MAX_SNOWBALLS) {
+          this.snowballs.shift();
+        }
+        this._spawnPowder(px, py, 0, -50, 6);
+
+        this.dragState = {
+          type: 'snowball',
+          item: ball,
+          offsetX: 0,
+          offsetY: 0,
+          lastX: px,
+          lastY: py,
+          lastTime: now,
+          vx: 0,
+          vy: 0,
+          stackTarget: null
+        };
+        return true;
+      }
+
+      return false;
+    }
+
+    handlePointerUp(px, py, activeWindows = []) {
+      if (!this.dragState) return { interactive: false, cursor: 'default' };
+      const ds = this.dragState;
+      this.dragState = null;
+
+      if (ds.type === 'snowman') {
+        const sm = ds.item;
+        sm.dragTilt = 0;
+        const groundAnchor = this._groundedAnchorY(sm.x);
+        // Alt kar bölgesine yakın bırakıldıysa zemine otursun; başka bir yere bırakıldıysa tam orada kalsın!
+        if (Math.abs(sm.y - groundAnchor) <= 46 || sm.y >= groundAnchor - 10) {
+          sm.grounded = true;
+          sm.y = groundAnchor;
+        } else {
+          sm.grounded = false;
+        }
+      } else if (ds.type === 'snowball') {
+        const b = ds.item;
+        const speed = Math.hypot(ds.vx, ds.vy);
+
+        // 1) Büyük kartoplarını üst üste koyma kontrolü -> Otomatik Kardan Adam!
+        const stackTarget = this._findStackTarget(b);
+        if (stackTarget && speed < 520) {
+          this._buildSnowmanFromStack(stackTarget, b);
+        } else if (speed > 210) {
+          // 2) Hızlı fırlatma!
+          b.state = 'flying';
+          b.vx = Math.max(-1650, Math.min(1650, ds.vx * 0.92));
+          b.vy = Math.max(-1500, Math.min(1100, ds.vy * 0.92));
+        } else {
+          // 3) Yavaşça bırakma -> yere doğal düşüp bütün kalsın (yuvarlamak / üst üste koymak için)
+          b.state = 'flying';
+          b.vx = ds.vx * 0.28;
+          b.vy = Math.max(0, ds.vy * 0.25);
+        }
+      }
+
+      const hit = this.hitTest(px, py, activeWindows);
+      this.hoverState = hit;
+      return {
+        interactive: Boolean(hit),
+        cursor: hit ? 'grab' : 'default'
+      };
+    }
+
+    _findStackTarget(topBall) {
+      if (topBall.r < STACK_TOP_MIN_R) return null;
+
+      let best = null;
+      let bestDist = Infinity;
+
+      for (const other of this.snowballs) {
+        if (other === topBall || other.state === 'flying') continue;
+        if (other.r < STACK_BASE_MIN_R) continue;
+        // Üstteki top alttakinden aşırı büyük olmasın
+        if (topBall.r > other.r * 1.18) continue;
+
+        const dx = Math.abs(topBall.x - other.x);
+        const dy = other.y - topBall.y; // pozitifse topBall üstte!
+        if (dx <= other.r * 1.25 && dy >= other.r * 0.25 && dy <= (other.r + topBall.r) * 1.65) {
+          const score = dx + Math.abs(dy - (other.r + topBall.r * 0.85));
+          if (score < bestDist) {
+            bestDist = score;
+            best = other;
+          }
+        }
+      }
+      return best;
+    }
+
+    _buildSnowmanFromStack(baseBall, topBall) {
+      // İki kartopunu kaldır
+      this.snowballs = this.snowballs.filter((b) => b !== baseBall && b !== topBall);
+
+      // Kartoplarının boyutuna göre uygun gerçekçi 3B kardan adam seç
+      const combinedR = baseBall.r + topBall.r;
+      let key;
+      if (combinedR < 52) {
+        key = 'small';
+      } else {
+        const choices = ['classic', 'beanie', 'small'];
+        key = choices[this.nextBuiltCatalogIdx % choices.length];
+        this.nextBuiltCatalogIdx++;
+      }
+
+      const sizeScale = Math.max(0.68, Math.min(1.18, combinedR / 62));
+      const anchorX = baseBall.x;
+      const baseBottomY = baseBall.y + baseBall.r;
+      const groundAnchor = this._groundedAnchorY(anchorX);
+      const isGrounded = Math.abs(baseBottomY - groundAnchor) <= 46 || baseBottomY >= groundAnchor - 12;
+
+      const snowman = this._makeSnowman(
+        key,
+        anchorX,
+        isGrounded ? groundAnchor : baseBottomY,
+        sizeScale,
+        isGrounded,
+        Math.random() * Math.PI * 2,
+        1.0 // Zıplamalı büyüme animasyonu!
+      );
+
+      this.snowmen.push(snowman);
+      if (this.snowmen.length > MAX_SNOWMEN) {
+        this.snowmen.shift();
+      }
+
+      // Sihirli kış kıvılcım ve kar patlaması efekti!
+      this._spawnMagicBurst(anchorX, baseBall.y - topBall.r * 0.4, 42);
+
+      if (this.onSnowmanCreated) {
+        this.onSnowmanCreated(snowman);
+      }
+    }
+
+    _spawnPowder(x, y, baseVx, baseVy, count) {
+      for (let i = 0; i < count; i++) {
+        this.burstParticles.push({
+          x: x + (Math.random() - 0.5) * 8,
+          y: y + (Math.random() - 0.5) * 8,
+          vx: baseVx + (Math.random() - 0.5) * 160,
+          vy: baseVy + (Math.random() - 0.5) * 140,
+          r: 1.6 + Math.random() * 3.2,
+          life: 0,
+          maxLife: 0.45 + Math.random() * 0.55,
+          sparkle: false
+        });
+      }
+      if (this.burstParticles.length > 420) {
+        this.burstParticles.splice(0, this.burstParticles.length - 420);
+      }
+    }
+
+    _spawnMagicBurst(x, y, count) {
+      for (let i = 0; i < count; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = 65 + Math.random() * 220;
+        this.burstParticles.push({
+          x: x + (Math.random() - 0.5) * 20,
+          y: y + (Math.random() - 0.5) * 30,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 60,
+          r: 2.0 + Math.random() * 3.6,
+          life: 0,
+          maxLife: 0.65 + Math.random() * 0.65,
+          sparkle: i % 3 === 0
+        });
+      }
+    }
+
+    _splatSnowball(ball, addToGround = true) {
+      const count = Math.min(34, Math.max(14, Math.round(ball.r * 0.85)));
+      this._spawnPowder(ball.x, ball.y, ball.vx * 0.15, -Math.abs(ball.vy) * 0.25 - 60, count);
+      if (addToGround) {
+        // Splat olan kar tekrar alt birikintiye eklensin
+        const passes = Math.max(2, Math.round(ball.r / 6));
+        for (let k = 0; k < passes; k++) {
+          this.addSnow(ball.x + (Math.random() - 0.5) * ball.r, ball.r * 0.3);
+        }
+      }
+    }
+
+    update(dt, activeWindows = []) {
       const clampedDt = Math.min(dt, 0.05);
       this.time += clampedDt;
 
-      // Yumuşak doğal kar tepesi eğimi (sivrilmeleri pürüzsüzleştirir)
+      // 1) Alt kar birikintisi eğim yumuşatma
       const drift = this.liveDrift;
       for (let pass = 0; pass < 2; pass++) {
         for (let i = 0; i < drift.length - 1; i++) {
@@ -168,63 +611,299 @@
           }
         }
       }
+
+      // 2) Kardan adam pop-in ve zemin takibi
+      for (const sm of this.snowmen) {
+        if (sm.popAnim > 0) {
+          sm.popAnim = Math.max(0, sm.popAnim - clampedDt * 2.2);
+        }
+        if (sm.grounded && (!this.dragState || this.dragState.item !== sm)) {
+          sm.y = this._groundedAnchorY(sm.x);
+        }
+      }
+
+      // 3) Kartopu fiziği (fırlatma, pencereye çarpma, zemine inme / splat)
+      for (let i = this.snowballs.length - 1; i >= 0; i--) {
+        const b = this.snowballs[i];
+        if (b.state === 'held') continue;
+
+        const snowH = this.getSnowHeightAt(b.x);
+        const restY = this.height - Math.max(0, snowH * 0.72) - b.r * 0.85;
+
+        if (b.state === 'resting') {
+          b.y += (restY - b.y) * Math.min(1, clampedDt * 10);
+          continue;
+        }
+
+        // Flying physics
+        b.vy += 820 * clampedDt;
+        b.vx *= Math.pow(0.88, clampedDt);
+        b.x += b.vx * clampedDt;
+        b.y += b.vy * clampedDt;
+        b.rollAngle += (b.vx * clampedDt) / Math.max(8, b.r);
+
+        // Hızlı uçuşta hafif kar izi
+        if (Math.hypot(b.vx, b.vy) > 340 && Math.random() < 0.45) {
+          this._spawnPowder(b.x, b.y, b.vx * 0.08, b.vy * 0.08, 1);
+        }
+
+        // Ekran yan duvarları
+        if (b.x - b.r < 0) {
+          b.x = b.r;
+          if (Math.abs(b.vx) > 520) {
+            this._splatSnowball(b, false);
+            this.snowballs.splice(i, 1);
+            continue;
+          }
+          b.vx = Math.abs(b.vx) * 0.45;
+        } else if (b.x + b.r > this.width) {
+          b.x = this.width - b.r;
+          if (Math.abs(b.vx) > 520) {
+            this._splatSnowball(b, false);
+            this.snowballs.splice(i, 1);
+            continue;
+          }
+          b.vx = -Math.abs(b.vx) * 0.45;
+        }
+
+        // Açık pencerelere hızlı kartopu çarparsa patlasın!
+        const speed = Math.hypot(b.vx, b.vy);
+        let hitWindow = false;
+        if (speed > 260 && activeWindows && activeWindows.length > 0) {
+          for (const win of activeWindows) {
+            if (b.x + b.r * 0.5 >= win.x && b.x - b.r * 0.5 <= win.x + win.w &&
+                b.y + b.r * 0.5 >= win.y && b.y - b.r * 0.5 <= win.y + win.h) {
+              this._splatSnowball(b, false);
+              this.snowballs.splice(i, 1);
+              hitWindow = true;
+              break;
+            }
+          }
+        }
+        if (hitWindow) continue;
+
+        // Düşen büyük kartopu başka büyük kartopunun tam üstüne indiyse otomatik kardan adam olsun!
+        if (b.vy > 0 && speed < 440) {
+          const stackTarget = this._findStackTarget(b);
+          if (stackTarget && Math.abs(b.x - stackTarget.x) <= stackTarget.r * 0.9 &&
+              b.y + b.r >= stackTarget.y - stackTarget.r) {
+            this._buildSnowmanFromStack(stackTarget, b);
+            continue;
+          }
+        }
+
+        // Zemin çarpışması
+        if (b.y >= restY) {
+          b.y = restY;
+          if (Math.abs(b.vy) > 420 || speed > 560) {
+            // Sert fırlatma -> tatmin edici kar patlaması!
+            this._splatSnowball(b, true);
+            this.snowballs.splice(i, 1);
+          } else if (Math.abs(b.vy) > 130) {
+            // Hafif sekme ve yuvarlanma
+            b.vy = -b.vy * 0.28;
+            b.vx *= 0.65;
+          } else {
+            b.vx *= 0.72;
+            b.vy = 0;
+            if (Math.abs(b.vx) < 18) {
+              b.vx = 0;
+              b.state = 'resting';
+            }
+          }
+        }
+      }
+
+      // 4) Patlama / kar tozu parçacıkları
+      for (let i = this.burstParticles.length - 1; i >= 0; i--) {
+        const p = this.burstParticles[i];
+        p.life += clampedDt;
+        p.vy += (p.sparkle ? 120 : 380) * clampedDt;
+        p.vx *= Math.pow(0.45, clampedDt);
+        p.x += p.vx * clampedDt;
+        p.y += p.vy * clampedDt;
+        if (p.life >= p.maxLife || p.y > this.height + 16) {
+          this.burstParticles.splice(i, 1);
+        }
+      }
     }
 
     _drawSnowmen(ctx) {
-      const baseHeight = Math.min(238, Math.max(150, this.height * 0.215));
-
       for (const sm of this.snowmen) {
-        if (!sm.loaded || !sm.img) continue;
+        const rec = this.images[sm.key];
+        if (!rec || !rec.loaded || !rec.img) continue;
 
-        const targetH = baseHeight * sm.sizeScale;
-        const aspect = sm.img.naturalWidth / Math.max(1, sm.img.naturalHeight);
-        const targetW = targetH * aspect;
+        const box = this._getSnowmanBox(sm);
+        const isHeld = this.dragState && this.dragState.item === sm;
+        const isHovered = !this.dragState && this.hoverState && this.hoverState.item === sm;
 
-        const anchorX = this.width * sm.xFrac;
-        const localSnow = this.getSnowHeightAt(anchorX);
-        // Başlangıçta doğrudan görev çubuğunun üstünde durur; kar biriktikçe hafifçe yükselip tabanı karla sarılır
-        const anchorY = this.height - Math.max(0, localSnow * 0.58) + 4;
-
-        // 1) Yumuşak zemin temas gölgesi
+        // Zemin temas gölgesi (havada tutulurken gölge hafifçe küçülür)
         ctx.save();
+        const shadowAlpha = isHeld ? 0.14 : 0.32;
         const shadowGrad = ctx.createRadialGradient(
-          anchorX, anchorY - 4, targetW * 0.08,
-          anchorX, anchorY - 4, targetW * 0.42
+          box.anchorX, box.anchorY - 4, box.w * 0.08,
+          box.anchorX, box.anchorY - 4, box.w * 0.42
         );
-        shadowGrad.addColorStop(0, 'rgba(20, 42, 82, 0.32)');
-        shadowGrad.addColorStop(0.6, 'rgba(40, 72, 120, 0.12)');
+        shadowGrad.addColorStop(0, `rgba(20, 42, 82, ${shadowAlpha})`);
+        shadowGrad.addColorStop(0.6, `rgba(40, 72, 120, ${(shadowAlpha * 0.4).toFixed(3)})`);
         shadowGrad.addColorStop(1, 'rgba(40, 72, 120, 0)');
         ctx.fillStyle = shadowGrad;
         ctx.beginPath();
-        ctx.ellipse(anchorX, anchorY - 4, targetW * 0.42, targetH * 0.075, 0, 0, Math.PI * 2);
+        ctx.ellipse(box.anchorX, box.anchorY - 4, box.w * 0.42, box.h * 0.075, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
 
-        // 2) Gerçekçi 3B kardan adam
-        const tilt = Math.sin(this.time * sm.swaySpeed + sm.swayPhase) * sm.swayAmp;
+        // Elastic pop-in animasyonu (yeni kardan adam oluşturulduğunda)
+        let popScaleX = 1;
+        let popScaleY = 1;
+        if (sm.popAnim > 0) {
+          const p = 1 - sm.popAnim;
+          const elastic = 1 + Math.sin(p * Math.PI * 2.5) * 0.22 * sm.popAnim;
+          popScaleX = elastic;
+          popScaleY = 2 - elastic;
+        }
+
+        const idleTilt = Math.sin(this.time * sm.swaySpeed + sm.swayPhase) * sm.swayAmp;
+        const tilt = isHeld ? sm.dragTilt : idleTilt;
         const breathe = 1 + Math.sin(this.time * (sm.swaySpeed * 0.8) + sm.swayPhase) * 0.004;
 
         ctx.save();
-        ctx.translate(anchorX, anchorY);
+        ctx.translate(box.anchorX, box.anchorY);
         ctx.rotate(tilt);
-        ctx.scale(1 / breathe, breathe);
+        ctx.scale((1 / breathe) * popScaleX, breathe * popScaleY);
 
-        ctx.shadowColor = 'rgba(15, 32, 65, 0.22)';
-        ctx.shadowBlur = 14;
-        ctx.shadowOffsetY = 4;
+        if (isHeld) {
+          ctx.shadowColor = 'rgba(125, 211, 252, 0.55)';
+          ctx.shadowBlur = 20;
+          ctx.shadowOffsetY = 8;
+        } else if (isHovered) {
+          ctx.shadowColor = 'rgba(186, 230, 253, 0.48)';
+          ctx.shadowBlur = 16;
+          ctx.shadowOffsetY = 4;
+        } else {
+          ctx.shadowColor = 'rgba(15, 32, 65, 0.22)';
+          ctx.shadowBlur = 14;
+          ctx.shadowOffsetY = 4;
+        }
 
-        ctx.drawImage(sm.img, -targetW / 2, -targetH, targetW, targetH);
+        ctx.drawImage(rec.img, -box.w / 2, -box.h, box.w, box.h);
 
-        // Faz 5 havai fişek ışığının kardan adamın üstüne yansıması
         if (this.ambientFlash.intensity > 0.02) {
           ctx.shadowBlur = 0;
           ctx.globalCompositeOperation = 'source-atop';
           ctx.fillStyle = `rgba(${this.ambientFlash.r}, ${this.ambientFlash.g}, ${this.ambientFlash.b}, ${(this.ambientFlash.intensity * 0.22).toFixed(3)})`;
-          ctx.fillRect(-targetW / 2, -targetH, targetW, targetH);
+          ctx.fillRect(-box.w / 2, -box.h, box.w, box.h);
         }
 
         ctx.restore();
       }
+    }
+
+    _drawSnowballs(ctx) {
+      const stackTarget = this.dragState && this.dragState.type === 'snowball'
+        ? this.dragState.stackTarget
+        : null;
+
+      for (const b of this.snowballs) {
+        const isHeld = this.dragState && this.dragState.item === b;
+        const isHovered = !this.dragState && this.hoverState && this.hoverState.item === b;
+
+        // Alt gölge
+        if (b.state === 'resting') {
+          ctx.save();
+          const sg = ctx.createRadialGradient(b.x, b.y + b.r * 0.85, b.r * 0.1, b.x, b.y + b.r * 0.85, b.r * 0.95);
+          sg.addColorStop(0, 'rgba(25, 50, 92, 0.34)');
+          sg.addColorStop(1, 'rgba(25, 50, 92, 0)');
+          ctx.fillStyle = sg;
+          ctx.beginPath();
+          ctx.ellipse(b.x, b.y + b.r * 0.88, b.r * 0.95, b.r * 0.28, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // 3B gölgeli gerçekçi kartopu gövdesi
+        ctx.save();
+        if (isHeld || isHovered) {
+          ctx.shadowColor = 'rgba(125, 211, 252, 0.55)';
+          ctx.shadowBlur = 14;
+        }
+
+        const grad = ctx.createRadialGradient(
+          b.x - b.r * 0.32, b.y - b.r * 0.32, b.r * 0.12,
+          b.x, b.y, b.r
+        );
+        grad.addColorStop(0, '#ffffff');
+        grad.addColorStop(0.55, '#f2f8ff');
+        grad.addColorStop(0.86, '#cfe1f5');
+        grad.addColorStop(1, '#aac6e6');
+
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Yuvarlanmayı hissettiren hafif dönen kar dokusu lekeleri
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.translate(b.x, b.y);
+        ctx.rotate(b.rollAngle);
+        ctx.fillStyle = 'rgba(195, 218, 244, 0.32)';
+        ctx.beginPath();
+        ctx.arc(b.r * 0.28, b.r * 0.18, b.r * 0.22, 0, Math.PI * 2);
+        ctx.arc(-b.r * 0.32, -b.r * 0.12, b.r * 0.16, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+        ctx.beginPath();
+        ctx.arc(-b.r * 0.25, -b.r * 0.28, b.r * 0.18, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // İnce kenar parıltısı
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r - 0.5, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.restore();
+
+        // Üst üste koyma hedef halkası (kullanıcı ikinci büyük kartopunu üstüne getirince parlar!)
+        if (stackTarget === b) {
+          const pulse = 0.65 + 0.35 * Math.sin(this.time * 8);
+          ctx.save();
+          ctx.strokeStyle = `rgba(125, 211, 252, ${pulse.toFixed(2)})`;
+          ctx.lineWidth = 2.5;
+          ctx.setLineDash([6, 5]);
+          ctx.shadowColor = 'rgba(56, 189, 248, 0.85)';
+          ctx.shadowBlur = 12;
+          ctx.beginPath();
+          ctx.arc(b.x, b.y - b.r * 1.18, Math.max(16, b.r * 0.72), 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+    }
+
+    _drawBurstParticles(ctx) {
+      if (!this.burstParticles.length) return;
+      ctx.save();
+      for (const p of this.burstParticles) {
+        const fade = Math.max(0, 1 - p.life / p.maxLife);
+        if (p.sparkle) {
+          ctx.fillStyle = `rgba(254, 240, 138, ${(fade * 0.95).toFixed(2)})`;
+          ctx.shadowColor = 'rgba(250, 204, 21, 0.85)';
+          ctx.shadowBlur = 8;
+        } else {
+          ctx.fillStyle = `rgba(245, 250, 255, ${(fade * 0.92).toFixed(2)})`;
+          ctx.shadowBlur = 0;
+        }
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r * (0.5 + 0.5 * fade), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
     }
 
     _drawLiveAccumulatedDrift(ctx) {
@@ -235,7 +914,6 @@
       for (let i = 0; i < len; i++) {
         if (this.liveDrift[i] > maxH) maxH = this.liveDrift[i];
       }
-      // Henüz hiç kar birikmediyse hiçbir şey çizme
       if (maxH < 0.4) return;
 
       const pts = [];
@@ -269,7 +947,6 @@
       ctx.fillStyle = grad;
       ctx.fill();
 
-      // Faz 5 havai fişek ışığı yansıması
       if (this.ambientFlash.intensity > 0.02) {
         const flashGrad = ctx.createLinearGradient(0, minY, 0, this.height);
         const aTop = (this.ambientFlash.intensity * 0.28).toFixed(3);
@@ -280,7 +957,6 @@
         ctx.fill();
       }
 
-      // Yalnızca kar olan bölgelerde üst parlak hat
       if (maxH >= 1.5) {
         ctx.beginPath();
         ctx.moveTo(pts[0].x, pts[0].y + 0.8);
@@ -294,7 +970,6 @@
         ctx.stroke();
       }
 
-      // Yeterince kar biriken yerlerde ince kar kristali parıltıları
       if (maxH >= 6) {
         for (const g of this.glints) {
           const hHere = this.getSnowHeightAt(g.x);
@@ -317,11 +992,17 @@
     draw(ctx) {
       if (!this.enabled) return;
 
-      // 1) Gerçekçi kardan adamlar
+      // 1) Gerçekçi 3B kardan adamlar
       this._drawSnowmen(ctx);
 
-      // 2) Tamamen 0'dan yağan karla canlı biriken ön kar örtüsü
+      // 2) Canlı biriken alt kar örtüsü
       this._drawLiveAccumulatedDrift(ctx);
+
+      // 3) Kartopları (yuvarlanan, fırlatılan ve üst üste konulan)
+      this._drawSnowballs(ctx);
+
+      // 4) Kar patlaması & sihirli kardan adam oluşum kıvılcımları
+      this._drawBurstParticles(ctx);
     }
   }
 

@@ -33,6 +33,7 @@
 
   let viewport = { width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio || 1 };
   let toastTimer = null;
+  let lastInteractive = false;
 
   let frames = 0;
   let lastFpsTick = performance.now();
@@ -40,7 +41,10 @@
 
   const snowdriftAndMen = new window.SnowdriftAndMen({
     width: viewport.width,
-    height: viewport.height
+    height: viewport.height,
+    onSnowmanCreated: () => {
+      showToast('⛄ Yeni bir kardan adam oluşturuldu! İstediğiniz yere sürükleyebilirsiniz.');
+    }
   });
 
   const snowEngine = new window.SnowEngine({
@@ -60,6 +64,18 @@
       return false;
     }
     return true;
+  }
+
+  function setInteractiveState(interactive, cursor = 'default') {
+    const next = Boolean(interactive) && isOverlayActive();
+    if (next !== lastInteractive) {
+      lastInteractive = next;
+      if (window.winterAPI && window.winterAPI.setInteractive) {
+        window.winterAPI.setInteractive(next);
+      }
+    }
+    document.body.classList.toggle('cursor-grab', next && cursor === 'grab');
+    document.body.classList.toggle('cursor-grabbing', next && cursor === 'grabbing');
   }
 
   function resizeCanvas() {
@@ -84,16 +100,20 @@
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       toastEl.classList.add('hidden');
-    }, 3200);
+    }, 3400);
   }
 
   function applyState() {
+    const active = isOverlayActive();
     snowEngine.setConfig({
       intensity: state.snowIntensity,
-      paused: state.paused || !isOverlayActive(),
+      paused: state.paused || !active,
       windowSnowEnabled: state.windowSnowEnabled
     });
     snowdriftAndMen.setEnabled(state.snowdriftEnabled);
+    if (!active || !state.snowdriftEnabled) {
+      setInteractiveState(false, 'default');
+    }
     updateDebugHud();
   }
 
@@ -147,6 +167,67 @@
     ctx.restore();
   }
 
+  function setupPointerInteractions() {
+    window.addEventListener('pointermove', (e) => {
+      if (!isOverlayActive() || !state.snowdriftEnabled) {
+        setInteractiveState(false, 'default');
+        return;
+      }
+      const res = snowdriftAndMen.handlePointerMove(
+        e.clientX,
+        e.clientY,
+        performance.now(),
+        trackerData.windows || []
+      );
+      setInteractiveState(res.interactive, res.cursor);
+    });
+
+    canvas.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || !isOverlayActive() || !state.snowdriftEnabled) return;
+      const grabbed = snowdriftAndMen.handlePointerDown(
+        e.clientX,
+        e.clientY,
+        performance.now(),
+        trackerData.windows || []
+      );
+      if (grabbed) {
+        try {
+          canvas.setPointerCapture(e.pointerId);
+        } catch {
+          // yoksay
+        }
+        setInteractiveState(true, 'grabbing');
+      }
+    });
+
+    const endDrag = (e) => {
+      if (!snowdriftAndMen.isDragging()) return;
+      if (e && e.pointerId != null) {
+        try {
+          if (canvas.hasPointerCapture(e.pointerId)) {
+            canvas.releasePointerCapture(e.pointerId);
+          }
+        } catch {
+          // yoksay
+        }
+      }
+      const px = e ? e.clientX : 0;
+      const py = e ? e.clientY : 0;
+      const res = snowdriftAndMen.handlePointerUp(px, py, trackerData.windows || []);
+      setInteractiveState(res.interactive, res.cursor);
+    };
+
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('pointercancel', endDrag);
+
+    window.addEventListener('blur', () => {
+      if (snowdriftAndMen.isDragging()) {
+        snowdriftAndMen.handlePointerUp(0, 0, trackerData.windows || []);
+      }
+      setInteractiveState(false, 'default');
+    });
+  }
+
   function render(now) {
     const dt = (now - lastFrameTime) / 1000;
     lastFrameTime = now;
@@ -158,16 +239,14 @@
     }
 
     snowEngine.update(dt);
-    if (!state.paused) {
-      snowdriftAndMen.update(dt);
-    }
+    snowdriftAndMen.update(dt, trackerData.windows || []);
 
     ctx.clearRect(0, 0, viewport.width, viewport.height);
 
     // Çizim sırası:
     // 1. Uzak arka kar taneleri
     // 2. Masaüstü simge karı
-    // 3. Alt kar birikintileri & gerçekçi kardan adamlar (ön kar taneleri onların da önünden geçsin!)
+    // 3. Alt canlı kar birikintisi, sürüklenebilir kardan adamlar & kartopları
     // 4. Açık pencere üstü kar
     // 5. Orta & ön bokeh kar taneleri
     // 6. Debug (açıksa)
@@ -193,6 +272,7 @@
   async function init() {
     resizeCanvas();
     window.addEventListener('resize', resizeCanvas);
+    setupPointerInteractions();
 
     if (window.winterAPI) {
       const [initial, initialWindows] = await Promise.all([
@@ -216,7 +296,9 @@
 
       window.winterAPI.onWindowsUpdate((payload) => {
         trackerData = payload;
-        snowEngine.updateSceneTargets(trackerData.windows, trackerData.icons, trackerData.iconDrag, performance.now());
+        // Kullanıcı şu an bir kardan adam veya kartopu sürüklüyorsa masaüstü simge sürüklemesini tetikleme
+        const effectiveIconDrag = snowdriftAndMen.isDragging() ? null : trackerData.iconDrag;
+        snowEngine.updateSceneTargets(trackerData.windows, trackerData.icons, effectiveIconDrag, performance.now());
         applyState();
       });
 
@@ -226,6 +308,9 @@
           snowEngine.clearAccumulatedSnow(true);
           snowdriftAndMen.resetExtraSnow();
           showToast('❄ Biriken karlar temizlendi!');
+        } else if (action.type === 'reset-snowmen') {
+          snowdriftAndMen.resetSnowmen();
+          showToast('⛄ Kardan adamlar başlangıç konumuna alındı!');
         } else if (action.type === 'test-celebration') {
           showToast('🎆 Havai fişek ve 2027 kutlama şovu Faz 5’te aktif edilecek!');
         }
