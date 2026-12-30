@@ -1,11 +1,16 @@
 {
   "name": "winter-desktop-2027",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Windows masaüstü için gerçekçi 2027 yılbaşı kar, kardan adam, geri sayım ve havai fişek overlay uygulaması",
+  "author": "Zehra Tuncer",
   "main": "main.js",
   "scripts": {
     "start": "node scripts/launch.js",
     "build:tracker": "dotnet build tracker/WindowTracker.csproj -c Release --nologo",
+    "publish:tracker": "dotnet publish tracker/WindowTracker.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -p:DebugSymbols=false -o tracker/publish/win-x64 --nologo",
+    "dist:portable": "npm run publish:tracker && npx electron-builder --win portable",
+    "dist:installer": "npm run publish:tracker && npx electron-builder --win nsis",
+    "dist": "npm run publish:tracker && npx electron-builder --win portable nsis",
     "tracker:dump": "tracker\\bin\\Release\\net10.0-windows\\WindowTracker.exe --dump"
   },
   "keywords": [
@@ -18,6 +23,59 @@
   ],
   "license": "MIT",
   "devDependencies": {
-    "electron": "^35.0.0"
+    "electron": "^35.0.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.zehratuncer.winterdesktop2027",
+    "productName": "2027 Kış Masaüstü",
+    "compression": "normal",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "assets/tray-icon.png",
+      "assets/icon.ico",
+      "renderer/**/*",
+      "!renderer/**/*.py"
+    ],
+    "extraResources": [
+      {
+        "from": "tracker/publish/win-x64/WindowTracker.exe",
+        "to": "tracker/WindowTracker.exe"
+      }
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "2027-Kis-Masaustu-${version}-Portable.exe"
+    },
+    "nsis": {
+      "artifactName": "2027-Kis-Masaustu-${version}-Setup.exe",
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "2027 Kış Masaüstü",
+      "deleteAppDataOnUninstall": false
+    }
   }
 }
