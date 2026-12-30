@@ -18,15 +18,46 @@
       hatPivotX: 0.48,
       hatPivotY: 0.18
     },
-    { key: 'beanie', src: './assets/snowman_beanie.png' },
-    { key: 'small', src: './assets/snowman_small.png' }
+    {
+      key: 'beanie',
+      src: './assets/snowman_beanie.png',
+      bodySrc: './assets/snowman_beanie_body.png',
+      hatSrc: './assets/snowman_beanie_hat.png',
+      hatPivotX: 0.52,
+      hatPivotY: 0.18
+    },
+    {
+      key: 'small',
+      src: './assets/snowman_small.png',
+      bodySrc: './assets/snowman_small_body.png',
+      hatSrc: './assets/snowman_small_hat.png',
+      hatPivotX: 0.48,
+      hatPivotY: 0.22
+    },
+    {
+      key: 'santa',
+      src: './assets/snowman_santa.png',
+      bodySrc: './assets/snowman_santa_body.png',
+      hatSrc: './assets/snowman_santa_hat.png',
+      hatPivotX: 0.53,
+      hatPivotY: 0.18
+    },
+    {
+      key: 'cool',
+      src: './assets/snowman_cool.png',
+      bodySrc: './assets/snowman_cool_body.png',
+      hatSrc: './assets/snowman_cool_hat.png',
+      hatPivotX: 0.49,
+      hatPivotY: 0.16
+    }
   ];
 
   // Her 3B kardan adam görseli için ölçülmüş tam göz koordinatları (doğal göz kırpma animasyonu için)
   const SNOWMAN_EYES = {
     classic: { lx: 0.396, ly: 0.279, rx: 0.538, ry: 0.284, r: 0.036 },
     beanie:  { lx: 0.464, ly: 0.261, rx: 0.596, ry: 0.264, r: 0.036 },
-    small:   { lx: 0.393, ly: 0.338, rx: 0.549, ry: 0.337, r: 0.038 }
+    small:   { lx: 0.393, ly: 0.338, rx: 0.549, ry: 0.337, r: 0.038 },
+    santa:   { lx: 0.460, ly: 0.262, rx: 0.582, ry: 0.261, r: 0.036 }
   };
 
   const HIT_REACTIONS = [
@@ -320,7 +351,8 @@
       smA.greetDelay = 0;
       smA.hopAnim = Math.max(smA.hopAnim, 0.85);
       smA.blinkProgress = 1.0;
-      if (smA.key === 'classic') this.triggerHatAnim(smA, 'salute', false);
+      // Selamlaşırken tüm kardan adamların şapkaları/bereleri neşeyle havaya fırlayıp selam verir!
+      this.triggerHatAnim(smA, smA.key === 'classic' ? 'salute' : 'pop', false);
 
       smB.walkState = 'greeting';
       smB.walkTargetX = null;
@@ -332,7 +364,7 @@
       smB.greetDelay = 0.25;
       smB.hopAnim = Math.max(smB.hopAnim, 0.85);
       smB.blinkProgress = 1.0;
-      if (smB.key === 'classic') this.triggerHatAnim(smB, 'salute', false);
+      this.triggerHatAnim(smB, smB.key === 'classic' ? 'salute' : 'pop', false);
 
       const boxA = this._getSnowmanBox(smA);
       const boxB = this._getSnowmanBox(smB);
@@ -368,33 +400,31 @@
     triggerHatAnim(sm, mode = 'salute', showReaction = true) {
       if (!sm) return false;
       const box = this._getSnowmanBox(sm);
-
-      if (sm.key !== 'classic') {
-        sm.hopAnim = Math.max(sm.hopAnim, 0.78);
-        sm.blinkProgress = 1.0;
-        if (showReaction) {
-          this._showBubble(sm, mode === 'wind' ? '💨 Vuuuv!' : '👋 Selamlar!', 'greet', 1.7, 0);
-        }
-        return true;
-      }
-
+      const isClassic = sm.key === 'classic';
       const dir = Math.random() < 0.5 ? 1 : -1;
+
       if (mode === 'wind') {
         sm.hatAnim = { mode: 'wind', timer: 1.55, duration: 1.55, dir };
         sm.blinkProgress = 1.0;
         this._spawnPowder(box.anchorX, box.anchorY - box.h * 0.82, dir * 130, -55, 16);
         if (showReaction) {
-          this._showBubble(sm, '💨 Az kalsın uçuyordu!', 'play', 1.9, 0.1);
+          this._showBubble(sm, isClassic ? '💨 Az kalsın uçuyordu!' : '💨 Berem uçuyordu!', 'play', 1.9, 0.1);
         }
       } else if (mode === 'pop') {
-        sm.hatAnim = { mode: 'pop', timer: 1.05, duration: 1.05, dir };
+        sm.hatAnim = { mode: 'pop', timer: 1.15, duration: 1.15, dir };
         this._spawnPowder(box.anchorX, box.anchorY - box.h * 0.84, 0, -90, 10);
       } else {
-        sm.hatAnim = { mode: 'salute', timer: 1.5, duration: 1.5, dir: 1 };
+        // Berelilerde eğlenceli fırlamalı selam, klasikte zarif beyefendi şapka selamı
+        sm.hatAnim = {
+          mode: isClassic ? 'salute' : 'pop',
+          timer: isClassic ? 1.5 : 1.2,
+          duration: isClassic ? 1.5 : 1.2,
+          dir: isClassic ? 1 : dir
+        };
         sm.blinkProgress = 1.0;
-        this._spawnMagicBurst(box.anchorX + box.w * 0.08, box.anchorY - box.h * 0.92, 12);
+        this._spawnMagicBurst(box.anchorX + box.w * 0.06, box.anchorY - box.h * 0.90, 12);
         if (showReaction) {
-          this._showBubble(sm, '🎩 Saygılar!', 'greet', 1.75, 0);
+          this._showBubble(sm, isClassic ? '🎩 Saygılar!' : '👋 Selamlar!', 'greet', 1.75, 0);
         }
       }
       return true;
@@ -556,7 +586,7 @@
 
     applySavedSnowmen(list) {
       if (!Array.isArray(list) || list.length === 0) return;
-      const validKeys = new Set(['classic', 'beanie', 'small']);
+      const validKeys = new Set(['classic', 'beanie', 'small', 'santa', 'cool']);
       const restored = [];
       for (const item of list.slice(0, MAX_SNOWMEN)) {
         if (!item || !validKeys.has(item.key)) continue;
@@ -964,15 +994,10 @@
         const sm = ds.item;
         sm.dragTilt = 0;
 
-        // Sürüklemeden tek tıklama (tap) yapıldıysa -> klasik kardan adam şapkasını kaldırıp selam verir!
+        // Sürüklemeden tek tıklama (tap) yapıldıysa -> tüm kardan adamlar şapka/beresini fırlatıp selam verir!
         if ((ds.movedDist || 0) < 6) {
           sm.grounded = ds.wasGrounded;
-          if (sm.key === 'classic') {
-            this.triggerHatAnim(sm, 'salute', true);
-          } else {
-            sm.blinkProgress = 1.0;
-            sm.hopAnim = Math.max(sm.hopAnim, 0.45);
-          }
+          this.triggerHatAnim(sm, 'salute', true);
         } else {
           const groundAnchor = this._groundedAnchorY(sm.x);
           // Alt kar bölgesine yakın bırakıldıysa zemine otursun; başka bir yere bırakıldıysa tam orada kalsın!
@@ -1061,7 +1086,7 @@
       if (combinedR < 52) {
         key = 'small';
       } else {
-        const choices = ['classic', 'beanie', 'small'];
+        const choices = ['santa', 'cool', 'classic', 'beanie', 'small'];
         key = choices[this.nextBuiltCatalogIdx % choices.length];
         this.nextBuiltCatalogIdx++;
       }
@@ -1190,10 +1215,10 @@
           if (sm.hatAnim.timer <= 0) {
             sm.hatAnim = null;
           }
-        } else if (sm.key === 'classic' && (!this.dragState || this.dragState.item !== sm)) {
+        } else if (!this.dragState || this.dragState.item !== sm) {
           sm.nextAutoHatWind -= clampedDt;
           if (sm.nextAutoHatWind <= 0) {
-            sm.nextAutoHatWind = 24 + Math.random() * 28;
+            sm.nextAutoHatWind = 26 + Math.random() * 32;
             this.triggerHatAnim(sm, 'wind', false);
           }
         }
@@ -1394,9 +1419,7 @@
               sm.wobbleAnim = 1.0;
               sm.wobbleDir = Math.sign(b.vx) || 1;
               sm.blinkProgress = 1.0;
-              if (sm.key === 'classic') {
-                this.triggerHatAnim(sm, 'pop', false);
-              }
+              this.triggerHatAnim(sm, 'pop', false);
               const reaction = HIT_REACTIONS[Math.floor(Math.random() * HIT_REACTIONS.length)];
               this._showBubble(sm, reaction, 'hit', 1.9, 0);
 
@@ -1605,14 +1628,16 @@
           ctx.drawImage(rec.img, -box.w / 2, -box.h, box.w, box.h);
         }
 
-        // Doğal göz kırpma efekti (kardan adamın tam göz konumuna oturan yumuşak kar göz kapağı)
+        // Doğal göz kırpma (veya güneş gözlüklü modelde cam parıltısı!)
         if (sm.blinkProgress > 0.08) {
           const eyes = SNOWMAN_EYES[sm.key];
           if (eyes) {
             const closeAmt = Math.sin(sm.blinkProgress * Math.PI); // 0 -> 1 -> 0
             if (closeAmt > 0.15) {
               ctx.save();
+              ctx.shadowColor = 'transparent';
               ctx.shadowBlur = 0;
+              ctx.shadowOffsetX = 0;
               ctx.shadowOffsetY = 0;
               const er = box.w * eyes.r;
               for (const [exFrac, eyFrac] of [[eyes.lx, eyes.ly], [eyes.rx, eyes.ry]]) {
@@ -1622,7 +1647,6 @@
                 ctx.beginPath();
                 ctx.ellipse(ex, ey, er * 1.12, er * 1.05 * closeAmt, 0, 0, Math.PI * 2);
                 ctx.fill();
-                // Kapalı gözde sevimli gülümseyen kirpik yay çizgisi
                 if (closeAmt > 0.55) {
                   ctx.strokeStyle = 'rgba(40, 56, 82, 0.85)';
                   ctx.lineWidth = Math.max(1.2, box.w * 0.01);
@@ -1632,6 +1656,29 @@
                   ctx.stroke();
                 }
               }
+              ctx.restore();
+            }
+          } else if (sm.key === 'cool') {
+            // Güneş gözlüğü camında havalı parıltı yıldızı!
+            const shine = Math.sin(sm.blinkProgress * Math.PI);
+            if (shine > 0.2) {
+              ctx.save();
+              ctx.shadowColor = 'transparent';
+              ctx.shadowBlur = 0;
+              ctx.shadowOffsetX = 0;
+              ctx.shadowOffsetY = 0;
+              const sx = -box.w / 2 + box.w * 0.58;
+              const sy = -box.h + box.h * 0.22;
+              const sr = box.w * 0.055 * shine;
+              ctx.strokeStyle = `rgba(255, 255, 255, ${(shine * 0.95).toFixed(2)})`;
+              ctx.lineWidth = 1.6;
+              ctx.lineCap = 'round';
+              ctx.beginPath();
+              ctx.moveTo(sx - sr, sy);
+              ctx.lineTo(sx + sr, sy);
+              ctx.moveTo(sx, sy - sr);
+              ctx.lineTo(sx, sy + sr);
+              ctx.stroke();
               ctx.restore();
             }
           }
@@ -1744,9 +1791,12 @@
       ctx.closePath();
       ctx.fill();
 
+      ctx.shadowColor = 'transparent';
       ctx.shadowBlur = 0;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 0;
       ctx.strokeStyle = borderColor;
-      ctx.lineWidth = 1.3;
+      ctx.lineWidth = 1.2;
       ctx.stroke();
 
       const arrowX = Math.max(x + 12, Math.min(x + w - 12, cx));
