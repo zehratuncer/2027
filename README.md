@@ -1,17 +1,21 @@
 # 2027 Kış Masaüstü (Winter Desktop 2027)
 
-Windows masaüstüne doğrudan entegre olan, tıklamaları engellemeyen (`click-through`) şeffaf yılbaşı atmosferi uygulaması:
+Windows masaüstünüze doğrudan entegre olan, tam ekran uygulamalarda otomatik gizlenip masaüstünüzde (`Win + D`) çalışan, etkileşimli 2027 yılbaşı atmosferi uygulaması.
 
-- Ekranın en alt kısmında gerçekçi kar birikintileri ve detaylı kardan adamlar
-- Çok katmanlı kar yağışı ve Dosya Gezgini dahil tüm açık pencerelerin üst kenarında gerçekçi kar birikmesi
-- Ekranın tam ortasında 2027 yılbaşı geri sayım sayacı
-- 1 Ocak 2027 `00:00:00` anında gerçekçi kırmızı-altın havai fişekler, patlama sesleri ve ışıklı **2027** gösterisi
+## Özellikler
 
-## Geliştirme Fazları
+- **Gerçekçi 3 Katmanlı Kar Yağışı (Varsayılan: Tipi):** Yukarıdan aşağı dengeli inen kar taneleri.
+- **Pencere & Masaüstü Simgesi Üstü Kar Birikmesi:** Dosya Gezgini, klasörler ve masaüstü simgelerinizin üst kenarında doğal kar yığınları oluşur; pencere veya simgeleri salladığınızda karlar dökülür.
+- **Canlı Büyüyen Alt Kar Birikintisi & 3B Kardan Adamlar:** Sıfırdan canlı büyüyen kar birikintisi, sürüklenebilir 3B kardan adamlar, yerden kar avuçlayıp yuvarlayarak kartopu büyütme, fırlatma ve iki büyük kartopunu üst üste koyarak **otomatik kardan adam inşa etme**.
+- **Taşınabilir & Büyütülebilir 2027 Geri Sayım Sayacı:** Varsayılan olarak ekranın tam ortasında; sürükleyip taşıyabilir, sağ alt köşeden veya fare tekerleğiyle boyutlandırabilirsiniz.
+- **Garantili 1 Ocak 2027 Gece Yarısı Şovu:** Ana süreç (Node.js) saat bekçisi + uyku/uyanma koruması ile `31 Aralık 2026 23:59:50` anında otomatik olarak **Son 10 Saniye** geri sayımı, saat `00:00:00`'da ise kırmızı-altın havai fişekler, gerçekçi stereo patlama sesleri ve ışıklı yanıp sönen büyük **2027** gösterisi başlar.
+- **Kalıcı Ayarlar & Windows Açılış Entegrasyonu:** Sayaç ve kardan adam konumlarınız kaydedilir; sistem tepsisinden **Windows Açılışında Otomatik Başlat** etkinleştirilebilir.
 
-1. **Faz 1:** Şeffaf masaüstü overlay ve sistem tepsisi (System Tray) altyapısı
-2. **Faz 2:** .NET 10 Win32 Pencere Takip Servisi (`DWMWA_EXTENDED_FRAME_BOUNDS` + Z-sırası)
-3. **Faz 3:** Kar yağışı fiziği ve açık pencere üstü kar birikme motoru
-4. **Faz 4:** Ekran altı kar birikintisi ve gerçekçi kardan adamlar
-5. **Faz 5:** 2027 geri sayım sayacı, gece yarısı havai fişekleri, sesler ve ışıklı **2027** şovu
-6. **Faz 6:** Performans optimizasyonu, Windows açılış entegrasyonu ve son testler
+## Başlatma
+
+- **Terminalden:**
+  ```powershell
+  npm start
+  ```
+- **Terminal penceresi olmadan tek tıkla:** Klasördeki `2027-Baslat.vbs` dosyasına çift tıklayın.
+- **Windows açılışında otomatik başlatma:** Sağ alttaki kar tanesi ikonuna sağ tıklayıp **Windows Açılışında Otomatik Başlat** seçeneğini işaretleyin.

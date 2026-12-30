@@ -12,6 +12,7 @@
       this.audio = options.audio || null;
       this.onMidnightReached = options.onMidnightReached || null;
       this.onCelebrationEnded = options.onCelebrationEnded || null;
+      this.onLayoutChange = options.onLayoutChange || null;
       this.width = options.width || window.innerWidth;
       this.height = options.height || window.innerHeight;
 
@@ -189,9 +190,39 @@
       return false;
     }
 
+    applySavedLayout(saved) {
+      if (!saved || typeof saved !== 'object') return;
+      if (typeof saved.xFrac === 'number' && Number.isFinite(saved.xFrac)) {
+        this.posX = saved.xFrac * this.width;
+      }
+      if (typeof saved.yFrac === 'number' && Number.isFinite(saved.yFrac)) {
+        this.posY = saved.yFrac * this.height;
+      }
+      if (typeof saved.scale === 'number' && Number.isFinite(saved.scale)) {
+        this.scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, saved.scale));
+      }
+      this._clampPosition();
+      this._applyLayout();
+    }
+
+    getLayoutSnapshot() {
+      return {
+        xFrac: this.posX / Math.max(1, this.width),
+        yFrac: this.posY / Math.max(1, this.height),
+        scale: Number(this.scale.toFixed(3))
+      };
+    }
+
+    _notifyLayoutChange() {
+      if (this.onLayoutChange) {
+        this.onLayoutChange(this.getLayoutSnapshot());
+      }
+    }
+
     handlePointerUp(px, py) {
       if (!this.interaction) return { interactive: false, cursor: 'default' };
       this.interaction = null;
+      this._notifyLayoutChange();
       const zone = this.hitTest(px, py);
       this._setHoverVisual(Boolean(zone), false);
       return {
@@ -207,6 +238,7 @@
       const step = deltaY < 0 ? 0.08 : -0.08;
       this.scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, this.scale + step));
       this._applyLayout();
+      this._notifyLayoutChange();
       return true;
     }
 
@@ -232,6 +264,27 @@
 
     isInFinal10() {
       return this.mode === 'final10';
+    }
+
+    triggerRealFinal10() {
+      if (this.mode === 'celebrating') return;
+      this.isTestRun = false;
+      this.simulatedTargetMs = null;
+      this.celebrationEndMs = null;
+      this.interaction = null;
+      if (this.mode !== 'final10') {
+        this.mode = 'final10';
+        this._syncVisibility();
+      }
+      this.update(Date.now());
+    }
+
+    triggerRealMidnight() {
+      this.isTestRun = false;
+      this.simulatedTargetMs = null;
+      this.celebrationEndMs = null;
+      this.realMidnightTriggered = true;
+      this._enterCelebration();
     }
 
     startTestFinal10() {

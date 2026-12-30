@@ -22,6 +22,7 @@
       this.enabled = true;
       this.time = 0;
       this.onSnowmanCreated = options.onSnowmanCreated || null;
+      this.onLayoutChange = options.onLayoutChange || null;
 
       // Faz 5 havai fişek ışık yansıması kancası
       this.ambientFlash = { r: 255, g: 180, b: 120, intensity: 0 };
@@ -83,6 +84,41 @@
         dragTilt: 0,
         popAnim
       };
+    }
+
+    applySavedSnowmen(list) {
+      if (!Array.isArray(list) || list.length === 0) return;
+      const validKeys = new Set(['classic', 'beanie', 'small']);
+      const restored = [];
+      for (const item of list.slice(0, MAX_SNOWMEN)) {
+        if (!item || !validKeys.has(item.key)) continue;
+        const x = Math.max(24, Math.min(this.width - 24, (Number(item.xFrac) || 0.5) * this.width));
+        const grounded = Boolean(item.grounded);
+        const y = grounded
+          ? this._groundedAnchorY(x)
+          : Math.max(60, Math.min(this.height + 8, (Number(item.yFrac) || 0.95) * this.height));
+        const scale = Math.max(0.6, Math.min(1.25, Number(item.sizeScale) || 1.0));
+        restored.push(this._makeSnowman(item.key, x, y, scale, grounded));
+      }
+      if (restored.length > 0) {
+        this.snowmen = restored;
+      }
+    }
+
+    getSnowmenLayoutSnapshot() {
+      return this.snowmen.map((sm) => ({
+        key: sm.key,
+        xFrac: Number((sm.x / Math.max(1, this.width)).toFixed(4)),
+        yFrac: Number((sm.y / Math.max(1, this.height)).toFixed(4)),
+        sizeScale: Number(sm.sizeScale.toFixed(3)),
+        grounded: Boolean(sm.grounded)
+      }));
+    }
+
+    _notifyLayoutChange() {
+      if (this.onLayoutChange) {
+        this.onLayoutChange(this.getSnowmenLayoutSnapshot());
+      }
     }
 
     resetSnowmen() {
@@ -455,6 +491,7 @@
         } else {
           sm.grounded = false;
         }
+        this._notifyLayoutChange();
       } else if (ds.type === 'snowball') {
         const b = ds.item;
         const speed = Math.hypot(ds.vx, ds.vy);
@@ -551,6 +588,7 @@
       if (this.onSnowmanCreated) {
         this.onSnowmanCreated(snowman);
       }
+      this._notifyLayoutChange();
     }
 
     _spawnPowder(x, y, baseVx, baseVy, count) {
