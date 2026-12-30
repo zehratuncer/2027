@@ -13,9 +13,5 @@ Windows masaüstünüze doğrudan entegre olan, tam ekran uygulamalarda otomatik
 
 ## Başlatma
 
-- **Terminalden:**
-  ```powershell
-  npm start
-  ```
 - **Terminal penceresi olmadan tek tıkla:** Klasördeki `2027-Baslat.vbs` dosyasına çift tıklayın.
 - **Windows açılışında otomatik başlatma:** Sağ alttaki kar tanesi ikonuna sağ tıklayıp **Windows Açılışında Otomatik Başlat** seçeneğini işaretleyin.
