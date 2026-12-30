@@ -440,6 +440,14 @@ function buildTrayMenu() {
         }
       }
     },
+    {
+      label: 'Sayacı Ortala ve Sıfırla',
+      click: () => {
+        if (overlayWindow && !overlayWindow.isDestroyed()) {
+          overlayWindow.webContents.send('app:action', { type: 'reset-countdown' });
+        }
+      }
+    },
     { type: 'separator' },
     {
       label: 'Pencere ve Simge Çizgilerini Göster (Debug)',

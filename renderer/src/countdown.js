@@ -1,5 +1,7 @@
 (() => {
   const TARGET_NEW_YEAR_2027 = new Date(2027, 0, 1, 0, 0, 0, 0).getTime();
+  const MIN_SCALE = 0.55;
+  const MAX_SCALE = 2.35;
 
   function pad2(n) {
     return String(Math.max(0, Math.floor(n))).padStart(2, '0');
@@ -10,6 +12,8 @@
       this.audio = options.audio || null;
       this.onMidnightReached = options.onMidnightReached || null;
       this.onCelebrationEnded = options.onCelebrationEnded || null;
+      this.width = options.width || window.innerWidth;
+      this.height = options.height || window.innerHeight;
 
       this.countdownEl = document.getElementById('countdown-widget');
       this.daysBoxEl = document.getElementById('cd-days-box');
@@ -32,7 +36,14 @@
       this.lastTickSecond = -1;
       this.realMidnightTriggered = false;
 
-      // 2027 yazısının etrafında parıldayan ışık ampul/kıvılcım parçacıkları (canvas üstünde)
+      // Taşınabilir ve büyültülebilir sayaç konumu & ölçeği (varsayılan: ekranın tam ortası)
+      this.posX = this.width * 0.5;
+      this.posY = this.height * 0.5;
+      this.scale = 1.0;
+      this.interaction = null; // { kind: 'move'|'resize', startX, startY, origX, origY, origScale, startDist }
+      this.isHovered = false;
+
+      // 2027 yazısının etrafında parıldayan ışık ampul/kıvılcım parçacıkları
       this.glitterDots = [];
       for (let i = 0; i < 42; i++) {
         this.glitterDots.push({
@@ -45,10 +56,173 @@
           warm: Math.random() < 0.72
         });
       }
+
+      this._applyLayout();
+    }
+
+    resizeViewport(width, height) {
+      const prevW = Math.max(1, this.width);
+      const prevH = Math.max(1, this.height);
+      this.width = Math.max(1, width);
+      this.height = Math.max(1, height);
+      this.posX = (this.posX / prevW) * this.width;
+      this.posY = (this.posY / prevH) * this.height;
+      this._clampPosition();
+      this._applyLayout();
+    }
+
+    resetPositionAndScale() {
+      this.interaction = null;
+      this.posX = this.width * 0.5;
+      this.posY = this.height * 0.5;
+      this.scale = 1.0;
+      this._applyLayout();
+    }
+
+    _clampPosition() {
+      const marginX = 60;
+      const marginY = 40;
+      this.posX = Math.max(marginX, Math.min(this.width - marginX, this.posX));
+      this.posY = Math.max(marginY, Math.min(this.height - marginY, this.posY));
+    }
+
+    _applyLayout() {
+      if (!this.countdownEl) return;
+      this.countdownEl.style.left = `${this.posX.toFixed(1)}px`;
+      this.countdownEl.style.top = `${this.posY.toFixed(1)}px`;
+      this.countdownEl.style.transform = `translate(-50%, -50%) scale(${this.scale.toFixed(3)})`;
+    }
+
+    isInteracting() {
+      return Boolean(this.interaction);
+    }
+
+    _canInteractWithCountdown() {
+      return this.visible && this.mode === 'countdown' && Boolean(this.countdownEl);
+    }
+
+    hitTest(px, py) {
+      if (!this._canInteractWithCountdown()) return null;
+      const rect = this.countdownEl.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+
+      if (px < rect.left || px > rect.right || py < rect.top || py > rect.bottom) {
+        return null;
+      }
+
+      // Sağ alt köşe boyutlandırma tutamacı (ölçeğe göre uyarlanır)
+      const cornerZone = Math.max(24, Math.min(44, 28 * this.scale));
+      if (px >= rect.right - cornerZone && py >= rect.bottom - cornerZone) {
+        return 'resize';
+      }
+      return 'move';
+    }
+
+    handlePointerMove(px, py) {
+      if (!this._canInteractWithCountdown()) {
+        this._setHoverVisual(false, false);
+        return { interactive: false, cursor: 'default' };
+      }
+
+      if (this.interaction) {
+        const it = this.interaction;
+        if (it.kind === 'move') {
+          this.posX = it.origX + (px - it.startX);
+          this.posY = it.origY + (py - it.startY);
+          this._clampPosition();
+          this._applyLayout();
+          this._setHoverVisual(true, true);
+          return { interactive: true, cursor: 'grabbing' };
+        }
+        if (it.kind === 'resize') {
+          const curDist = Math.hypot(px - this.posX, py - this.posY);
+          const ratio = curDist / Math.max(24, it.startDist);
+          this.scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, it.origScale * ratio));
+          this._applyLayout();
+          this._setHoverVisual(true, true);
+          return { interactive: true, cursor: 'nwse' };
+        }
+      }
+
+      const zone = this.hitTest(px, py);
+      if (!zone) {
+        this._setHoverVisual(false, false);
+        return { interactive: false, cursor: 'default' };
+      }
+
+      this._setHoverVisual(true, false);
+      return {
+        interactive: true,
+        cursor: zone === 'resize' ? 'nwse' : 'grab'
+      };
+    }
+
+    handlePointerDown(px, py) {
+      const zone = this.hitTest(px, py);
+      if (!zone) return false;
+
+      if (zone === 'move') {
+        this.interaction = {
+          kind: 'move',
+          startX: px,
+          startY: py,
+          origX: this.posX,
+          origY: this.posY
+        };
+        this._setHoverVisual(true, true);
+        return 'grabbing';
+      }
+
+      if (zone === 'resize') {
+        const startDist = Math.hypot(px - this.posX, py - this.posY);
+        this.interaction = {
+          kind: 'resize',
+          startX: px,
+          startY: py,
+          origScale: this.scale,
+          startDist: Math.max(24, startDist)
+        };
+        this._setHoverVisual(true, true);
+        return 'nwse';
+      }
+
+      return false;
+    }
+
+    handlePointerUp(px, py) {
+      if (!this.interaction) return { interactive: false, cursor: 'default' };
+      this.interaction = null;
+      const zone = this.hitTest(px, py);
+      this._setHoverVisual(Boolean(zone), false);
+      return {
+        interactive: Boolean(zone),
+        cursor: zone === 'resize' ? 'nwse' : (zone === 'move' ? 'grab' : 'default')
+      };
+    }
+
+    handleWheel(px, py, deltaY) {
+      if (!this._canInteractWithCountdown()) return false;
+      if (!this.hitTest(px, py)) return false;
+
+      const step = deltaY < 0 ? 0.08 : -0.08;
+      this.scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, this.scale + step));
+      this._applyLayout();
+      return true;
+    }
+
+    _setHoverVisual(hovered, interacting) {
+      this.isHovered = hovered;
+      if (!this.countdownEl) return;
+      this.countdownEl.classList.toggle('hovered', hovered);
+      this.countdownEl.classList.toggle('interacting', interacting);
     }
 
     setVisible(visible) {
       this.visible = Boolean(visible);
+      if (!this.visible) {
+        this.interaction = null;
+        this._setHoverVisual(false, false);
+      }
       this._syncVisibility();
     }
 
@@ -61,8 +235,9 @@
     }
 
     startTestFinal10() {
+      this.interaction = null;
       this.isTestRun = true;
-      this.simulatedTargetMs = Date.now() + 10_400; // Tam 10 saniye geri sayıp 2027 şovunu patlatır
+      this.simulatedTargetMs = Date.now() + 10_400;
       this.celebrationEndMs = null;
       this.lastTickSecond = -1;
       this.mode = 'final10';
@@ -70,6 +245,7 @@
     }
 
     startTestCelebration(durationMs = 45_000) {
+      this.interaction = null;
       this.isTestRun = true;
       this.simulatedTargetMs = null;
       this.celebrationEndMs = Date.now() + durationMs;
@@ -91,6 +267,7 @@
 
     _enterCelebration() {
       if (this.mode === 'celebrating') return;
+      this.interaction = null;
       this.mode = 'celebrating';
       this._syncVisibility();
       if (this.onMidnightReached) {
@@ -109,7 +286,6 @@
     }
 
     update(nowMs = Date.now()) {
-      // 1) Test kutlaması süresi dolduysa nazikçe geri dön
       if (this.mode === 'celebrating') {
         if (this.isTestRun && this.celebrationEndMs && nowMs >= this.celebrationEndMs) {
           this.stopCelebration();
@@ -120,25 +296,24 @@
       const targetMs = this.simulatedTargetMs !== null ? this.simulatedTargetMs : TARGET_NEW_YEAR_2027;
       const diffMs = targetMs - nowMs;
 
-      // 2) 00:00:00 anına ulaşıldı -> 2027 KUTLAMA MODU!
       if (diffMs <= 0) {
         if (this.simulatedTargetMs !== null) {
           this.simulatedTargetMs = null;
-          this.celebrationEndMs = nowMs + 45_000; // Test için 45 sn kutlama
+          this.celebrationEndMs = nowMs + 45_000;
           this._enterCelebration();
         } else if (!this.realMidnightTriggered) {
           this.realMidnightTriggered = true;
           this.isTestRun = false;
-          this.celebrationEndMs = null; // Gerçek 1 Ocak 2027 kutlaması kullanıcı kapatana kadar sürer!
+          this.celebrationEndMs = null;
           this._enterCelebration();
         }
         return;
       }
 
-      // 3) Son 10 saniye heyecan modu
       if (diffMs <= 10_500) {
         const sec = Math.min(10, Math.ceil(diffMs / 1000));
         if (this.mode !== 'final10') {
+          this.interaction = null;
           this.mode = 'final10';
           this._syncVisibility();
           if (window.winterAPI && window.winterAPI.notifyCelebrationState) {
@@ -150,7 +325,6 @@
           if (this.final10NumEl) {
             this.final10NumEl.textContent = String(sec);
             this.final10NumEl.classList.remove('pop');
-            // Reflow ile her saniyede vurucu animasyonu yeniden tetikle
             void this.final10NumEl.offsetWidth;
             this.final10NumEl.classList.add('pop');
           }
@@ -161,7 +335,6 @@
         return;
       }
 
-      // 4) Normal 2027 geri sayım sayacı (ekranın tam ortasında)
       if (this.mode !== 'countdown') {
         this.mode = 'countdown';
         this._syncVisibility();

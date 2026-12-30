@@ -50,6 +50,8 @@
   });
 
   const countdown = new window.CountdownController({
+    width: viewport.width,
+    height: viewport.height,
     audio: fireworkAudio,
     onMidnightReached: () => {
       fireworks.start();
@@ -107,6 +109,7 @@
     }
     document.body.classList.toggle('cursor-grab', next && cursor === 'grab');
     document.body.classList.toggle('cursor-grabbing', next && cursor === 'grabbing');
+    document.body.classList.toggle('cursor-nwse', next && cursor === 'nwse');
   }
 
   function resizeCanvas() {
@@ -124,6 +127,7 @@
     snowEngine.resize(width, height);
     snowdriftAndMen.resize(width, height);
     fireworks.resize(width, height);
+    countdown.resizeViewport(width, height);
   }
 
   function showToast(message) {
@@ -202,14 +206,35 @@
     ctx.restore();
   }
 
+  function isAnyOverlayDragging() {
+    return countdown.isInteracting() || snowdriftAndMen.isDragging();
+  }
+
   function syncCursorHoverFromTracker(cursor) {
-    if (!cursor || !isOverlayActive() || !state.snowdriftEnabled) {
-      if (!snowdriftAndMen.isDragging()) {
+    if (!cursor || !isOverlayActive()) {
+      if (!isAnyOverlayDragging()) {
         setInteractiveState(false, 'default');
       }
       return;
     }
 
+    // 1) Aktif sayaç taşıma/boyutlandırma devam ediyorsa
+    if (countdown.isInteracting()) {
+      if (!cursor.down) {
+        const res = countdown.handlePointerUp(cursor.x, cursor.y);
+        setInteractiveState(res.interactive, res.cursor);
+      } else {
+        if (performance.now() - lastNativeMouseMove > 40) {
+          const res = countdown.handlePointerMove(cursor.x, cursor.y);
+          setInteractiveState(res.interactive, res.cursor);
+        } else {
+          setInteractiveState(true, countdown.interaction.kind === 'resize' ? 'nwse' : 'grabbing');
+        }
+      }
+      return;
+    }
+
+    // 2) Aktif kardan adam / kartopu sürükleme devam ediyorsa
     if (snowdriftAndMen.isDragging()) {
       if (!cursor.down) {
         const res = snowdriftAndMen.handlePointerUp(cursor.x, cursor.y, trackerData.windows || []);
@@ -228,54 +253,121 @@
       return;
     }
 
-    const res = snowdriftAndMen.handlePointerMove(
-      cursor.x,
-      cursor.y,
-      performance.now(),
-      trackerData.windows || []
-    );
-    setInteractiveState(res.interactive, res.cursor);
+    // 3) Önce geri sayım sayacı üstünde mi kontrol et
+    const cdRes = countdown.handlePointerMove(cursor.x, cursor.y);
+    if (cdRes.interactive) {
+      setInteractiveState(true, cdRes.cursor);
+      return;
+    }
+
+    // 4) Değilse kardan adam / kartopu / kar birikintisi üstünde mi kontrol et
+    if (state.snowdriftEnabled) {
+      const res = snowdriftAndMen.handlePointerMove(
+        cursor.x,
+        cursor.y,
+        performance.now(),
+        trackerData.windows || []
+      );
+      setInteractiveState(res.interactive, res.cursor);
+    } else {
+      setInteractiveState(false, 'default');
+    }
   }
 
   function setupPointerInteractions() {
     window.addEventListener('mousemove', (e) => {
       lastNativeMouseMove = performance.now();
-      if (!isOverlayActive() || !state.snowdriftEnabled) {
+      if (!isOverlayActive()) {
         setInteractiveState(false, 'default');
         return;
       }
-      const res = snowdriftAndMen.handlePointerMove(
-        e.clientX,
-        e.clientY,
-        performance.now(),
-        trackerData.windows || []
-      );
-      setInteractiveState(res.interactive, res.cursor);
-    });
 
-    window.addEventListener('mousedown', (e) => {
-      if (e.button !== 0 || !isOverlayActive() || !state.snowdriftEnabled) return;
-      const grabbed = snowdriftAndMen.handlePointerDown(
-        e.clientX,
-        e.clientY,
-        performance.now(),
-        trackerData.windows || []
-      );
-      if (grabbed) {
-        setInteractiveState(true, 'grabbing');
+      if (countdown.isInteracting()) {
+        const cdRes = countdown.handlePointerMove(e.clientX, e.clientY);
+        setInteractiveState(cdRes.interactive, cdRes.cursor);
+        return;
+      }
+
+      if (snowdriftAndMen.isDragging()) {
+        const res = snowdriftAndMen.handlePointerMove(
+          e.clientX,
+          e.clientY,
+          performance.now(),
+          trackerData.windows || []
+        );
+        setInteractiveState(res.interactive, res.cursor);
+        return;
+      }
+
+      const cdRes = countdown.handlePointerMove(e.clientX, e.clientY);
+      if (cdRes.interactive) {
+        setInteractiveState(true, cdRes.cursor);
+        return;
+      }
+
+      if (state.snowdriftEnabled) {
+        const res = snowdriftAndMen.handlePointerMove(
+          e.clientX,
+          e.clientY,
+          performance.now(),
+          trackerData.windows || []
+        );
+        setInteractiveState(res.interactive, res.cursor);
+      } else {
+        setInteractiveState(false, 'default');
       }
     });
 
+    window.addEventListener('mousedown', (e) => {
+      if (e.button !== 0 || !isOverlayActive()) return;
+
+      const cdCursor = countdown.handlePointerDown(e.clientX, e.clientY);
+      if (cdCursor) {
+        setInteractiveState(true, cdCursor);
+        return;
+      }
+
+      if (state.snowdriftEnabled) {
+        const grabbed = snowdriftAndMen.handlePointerDown(
+          e.clientX,
+          e.clientY,
+          performance.now(),
+          trackerData.windows || []
+        );
+        if (grabbed) {
+          setInteractiveState(true, 'grabbing');
+        }
+      }
+    });
+
+    window.addEventListener('wheel', (e) => {
+      if (!isOverlayActive()) return;
+      if (countdown.handleWheel(e.clientX, e.clientY, e.deltaY)) {
+        e.preventDefault();
+      }
+    }, { passive: false });
+
     const endDrag = (e) => {
-      if (!snowdriftAndMen.isDragging()) return;
       const px = e ? e.clientX : 0;
       const py = e ? e.clientY : 0;
-      const res = snowdriftAndMen.handlePointerUp(px, py, trackerData.windows || []);
-      setInteractiveState(res.interactive, res.cursor);
+
+      if (countdown.isInteracting()) {
+        const res = countdown.handlePointerUp(px, py);
+        setInteractiveState(res.interactive, res.cursor);
+        return;
+      }
+
+      if (snowdriftAndMen.isDragging()) {
+        const res = snowdriftAndMen.handlePointerUp(px, py, trackerData.windows || []);
+        setInteractiveState(res.interactive, res.cursor);
+      }
     };
 
     window.addEventListener('mouseup', endDrag);
     window.addEventListener('blur', () => {
+      if (countdown.isInteracting()) {
+        countdown.handlePointerUp(0, 0);
+      }
       if (snowdriftAndMen.isDragging()) {
         snowdriftAndMen.handlePointerUp(0, 0, trackerData.windows || []);
       }
@@ -363,7 +455,7 @@
       window.winterAPI.onWindowsUpdate((payload) => {
         trackerData = payload;
         syncCursorHoverFromTracker(trackerData.cursor);
-        const effectiveIconDrag = (snowdriftAndMen.isDragging() || lastInteractive) ? null : trackerData.iconDrag;
+        const effectiveIconDrag = (isAnyOverlayDragging() || lastInteractive) ? null : trackerData.iconDrag;
         snowEngine.updateSceneTargets(trackerData.windows, trackerData.icons, effectiveIconDrag, performance.now());
         applyState();
       });
@@ -377,6 +469,9 @@
         } else if (action.type === 'reset-snowmen') {
           snowdriftAndMen.resetSnowmen();
           showToast('⛄ Kardan adamlar başlangıç konumuna alındı!');
+        } else if (action.type === 'reset-countdown') {
+          countdown.resetPositionAndScale();
+          showToast('⏱ Geri sayım sayacı merkeze ve varsayılan boyuta alındı!');
         } else if (action.type === 'test-celebration') {
           countdown.startTestCelebration(45_000);
           applyState();

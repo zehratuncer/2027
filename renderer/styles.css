@@ -31,20 +31,24 @@ body.cursor-grabbing {
   cursor: grabbing;
 }
 
+body.cursor-nwse {
+  cursor: nwse-resize;
+}
+
 .debug-hud,
 .toast-banner,
-.countdown-widget,
 .final10-overlay,
 .celebration-2027 {
   pointer-events: none;
 }
 
-/* --- EKRANIN TAM ORTASINDA 2027 GERİ SAYIM SAYACI --- */
+/* --- EKRANIN TAM ORTASINDA (TAŞINABİLİR & BÜYÜTÜLEBİLİR) 2027 GERİ SAYIM SAYACI --- */
 .countdown-widget {
   position: fixed;
   top: 50%;
   left: 50%;
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, -50%) scale(1);
+  transform-origin: center center;
   padding: 20px 34px 22px;
   border-radius: 26px;
   background: linear-gradient(155deg, rgba(12, 24, 46, 0.56), rgba(8, 16, 34, 0.42));
@@ -56,12 +60,41 @@ body.cursor-grabbing {
     0 0 36px rgba(125, 211, 252, 0.14),
     inset 0 1px 0 rgba(255, 255, 255, 0.28);
   text-align: center;
-  transition: opacity 0.4s ease, transform 0.4s ease;
+  transition: opacity 0.35s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  pointer-events: none;
+}
+
+.countdown-widget.hovered,
+.countdown-widget.interacting {
+  border-color: rgba(186, 230, 253, 0.72);
+  box-shadow:
+    0 22px 60px rgba(0, 0, 0, 0.44),
+    0 0 42px rgba(56, 189, 248, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.38);
 }
 
 .countdown-widget.hidden {
   opacity: 0;
-  transform: translate(-50%, -50%) scale(0.92);
+  pointer-events: none;
+}
+
+.cd-resize-handle {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  opacity: 0;
+  transition: opacity 0.2s ease, transform 0.15s ease;
+  background:
+    linear-gradient(135deg, transparent 42%, rgba(224, 242, 254, 0.85) 42%, rgba(224, 242, 254, 0.85) 52%, transparent 52%),
+    linear-gradient(135deg, transparent 66%, rgba(224, 242, 254, 0.85) 66%, rgba(224, 242, 254, 0.85) 76%, transparent 76%);
+}
+
+.countdown-widget.hovered .cd-resize-handle,
+.countdown-widget.interacting .cd-resize-handle {
+  opacity: 0.95;
 }
 
 .cd-label {
