@@ -15,6 +15,13 @@
     { key: 'small', src: './assets/snowman_small.png' }
   ];
 
+  // Her 3B kardan adam görseli için ölçülmüş tam göz koordinatları (doğal göz kırpma animasyonu için)
+  const SNOWMAN_EYES = {
+    classic: { lx: 0.396, ly: 0.279, rx: 0.538, ry: 0.284, r: 0.036 },
+    beanie:  { lx: 0.464, ly: 0.261, rx: 0.596, ry: 0.264, r: 0.036 },
+    small:   { lx: 0.393, ly: 0.338, rx: 0.549, ry: 0.337, r: 0.038 }
+  };
+
   class SnowdriftAndMen {
     constructor(options = {}) {
       this.width = options.width || window.innerWidth;
@@ -42,6 +49,8 @@
       // Fare sürükleme & hedefleme durumu
       this.dragState = null; // { type: 'snowman'|'snowball', item, offsetX, offsetY, lastX, lastY, vx, vy, stackTarget }
       this.hoverState = null; // { type: 'snowman'|'snowball'|'drift', item }
+      this.cursorPos = { x: -9999, y: -9999 };
+      this.partyDanceAll = false; // 2027 havai fişek kutlamasında tüm kardan adamlar neşeyle dans eder!
 
       this._loadCatalogImages();
       this._rebuildDrifts();
@@ -82,8 +91,141 @@
         swaySpeed: key === 'small' ? 1.28 : 1.0,
         swayPhase,
         dragTilt: 0,
-        popAnim
+        lookTilt: 0,
+        popAnim,
+        // Canlı animasyon durumları
+        dancing: false,
+        hopAnim: 0,      // 1 -> 0 mutlu zıplama
+        shiverAnim: 0,   // 1 -> 0 üşüme titremesi
+        wobbleAnim: 0,   // 1 -> 0 kartopu çarpma tepkisi
+        wobbleDir: 1,
+        blinkTimer: 2.0 + Math.random() * 4.5,
+        blinkProgress: 0,
+        nextAutoShiver: 18 + Math.random() * 26
       };
+    }
+
+    setPartyDanceMode(active) {
+      this.partyDanceAll = Boolean(active);
+      if (active) {
+        for (const sm of this.snowmen) {
+          sm.hopAnim = 0.9;
+        }
+      }
+    }
+
+    getSnowmanAt(px, py) {
+      const hit = this.hitTest(px, py);
+      if (hit && hit.type === 'snowman') {
+        return hit.item;
+      }
+      return null;
+    }
+
+    handleDoubleClick(px, py) {
+      const sm = this.getSnowmanAt(px, py);
+      if (!sm) return false;
+      this.triggerSnowmanHop(sm.id);
+      return true;
+    }
+
+    executeSnowmanCommand(id, cmd, payload = {}) {
+      const sm = this.snowmen.find((s) => s.id === id);
+      if (!sm) return null;
+
+      if (cmd === 'delete') {
+        const box = this._getSnowmanBox(sm);
+        this._spawnMagicBurst(box.anchorX, box.anchorY - box.h * 0.45, 34);
+        this.snowmen = this.snowmen.filter((s) => s.id !== id);
+        if (this.dragState && this.dragState.item === sm) this.dragState = null;
+        this._notifyLayoutChange();
+        return 'deleted';
+      }
+
+      if (cmd === 'set-style' && payload.key && this.images[payload.key]) {
+        sm.key = payload.key;
+        sm.popAnim = 0.95;
+        const box = this._getSnowmanBox(sm);
+        this._spawnMagicBurst(box.anchorX, box.anchorY - box.h * 0.5, 24);
+        this._notifyLayoutChange();
+        return 'styled';
+      }
+
+      if (cmd === 'random-style') {
+        const others = SNOWMAN_CATALOG.map((c) => c.key).filter((k) => k !== sm.key);
+        sm.key = others[Math.floor(Math.random() * others.length)];
+        sm.popAnim = 0.95;
+        const box = this._getSnowmanBox(sm);
+        this._spawnMagicBurst(box.anchorX, box.anchorY - box.h * 0.5, 24);
+        this._notifyLayoutChange();
+        return 'styled';
+      }
+
+      if (cmd === 'hop') {
+        this.triggerSnowmanHop(id);
+        return 'animated';
+      }
+
+      if (cmd === 'toggle-dance') {
+        sm.dancing = !sm.dancing;
+        if (sm.dancing) this.triggerSnowmanHop(id);
+        this._notifyLayoutChange();
+        return sm.dancing ? 'dance-on' : 'dance-off';
+      }
+
+      if (cmd === 'shiver') {
+        sm.shiverAnim = 1.0;
+        const box = this._getSnowmanBox(sm);
+        this._spawnPowder(box.anchorX, box.anchorY - box.h * 0.65, 0, -40, 14);
+        return 'animated';
+      }
+
+      if (cmd === 'snow-fountain') {
+        const box = this._getSnowmanBox(sm);
+        sm.hopAnim = 0.85;
+        // Kardan adam neşeyle etrafa kar tozu ve küçük kartopları fırlatır!
+        this._spawnMagicBurst(box.anchorX, box.anchorY - box.h * 0.65, 36);
+        for (let k = 0; k < 4; k++) {
+          const ang = -Math.PI * (0.22 + Math.random() * 0.56);
+          const spd = 460 + Math.random() * 260;
+          this.snowballs.push({
+            id: this.nextId++,
+            x: box.anchorX + (Math.random() - 0.5) * 20,
+            y: box.anchorY - box.h * 0.72,
+            r: 9 + Math.random() * 5,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd,
+            rollAngle: 0,
+            ignoreSnowmanId: sm.id,
+            state: 'flying'
+          });
+        }
+        if (this.snowballs.length > MAX_SNOWBALLS) {
+          this.snowballs.splice(0, this.snowballs.length - MAX_SNOWBALLS);
+        }
+        return 'animated';
+      }
+
+      if (cmd === 'resize') {
+        if (typeof payload.absolute === 'number') {
+          sm.sizeScale = payload.absolute;
+        } else if (typeof payload.factor === 'number') {
+          sm.sizeScale = Math.max(0.52, Math.min(1.55, sm.sizeScale * payload.factor));
+        }
+        sm.popAnim = 0.55;
+        this._notifyLayoutChange();
+        return 'resized';
+      }
+
+      return null;
+    }
+
+    triggerSnowmanHop(id) {
+      const sm = this.snowmen.find((s) => s.id === id);
+      if (!sm) return;
+      sm.hopAnim = 1.0;
+      const box = this._getSnowmanBox(sm);
+      this._spawnPowder(box.anchorX, box.anchorY - 8, 0, -75, 14);
     }
 
     applySavedSnowmen(list) {
@@ -97,8 +239,10 @@
         const y = grounded
           ? this._groundedAnchorY(x)
           : Math.max(60, Math.min(this.height + 8, (Number(item.yFrac) || 0.95) * this.height));
-        const scale = Math.max(0.6, Math.min(1.25, Number(item.sizeScale) || 1.0));
-        restored.push(this._makeSnowman(item.key, x, y, scale, grounded));
+        const scale = Math.max(0.52, Math.min(1.55, Number(item.sizeScale) || 1.0));
+        const sm = this._makeSnowman(item.key, x, y, scale, grounded);
+        sm.dancing = Boolean(item.dancing);
+        restored.push(sm);
       }
       if (restored.length > 0) {
         this.snowmen = restored;
@@ -111,7 +255,8 @@
         xFrac: Number((sm.x / Math.max(1, this.width)).toFixed(4)),
         yFrac: Number((sm.y / Math.max(1, this.height)).toFixed(4)),
         sizeScale: Number(sm.sizeScale.toFixed(3)),
-        grounded: Boolean(sm.grounded)
+        grounded: Boolean(sm.grounded),
+        dancing: Boolean(sm.dancing)
       }));
     }
 
@@ -314,6 +459,8 @@
     }
 
     handlePointerMove(px, py, now = performance.now(), activeWindows = []) {
+      this.cursorPos.x = px;
+      this.cursorPos.y = py;
       if (!this.enabled) return { interactive: false, cursor: 'default' };
 
       if (this.dragState) {
@@ -655,11 +802,52 @@
         }
       }
 
-      // 2) Kardan adam pop-in ve zemin takibi
+      // 2) Kardan adam canlı animasyonları (göz kırpma, zıplama, titreme, fareye meraklı eğilme, çarpma tepkisi)
       for (const sm of this.snowmen) {
         if (sm.popAnim > 0) {
           sm.popAnim = Math.max(0, sm.popAnim - clampedDt * 2.2);
         }
+        if (sm.hopAnim > 0) {
+          sm.hopAnim = Math.max(0, sm.hopAnim - clampedDt * 1.45);
+        }
+        if (sm.shiverAnim > 0) {
+          sm.shiverAnim = Math.max(0, sm.shiverAnim - clampedDt * 1.35);
+          if (Math.random() < 0.35) {
+            const box = this._getSnowmanBox(sm);
+            this._spawnPowder(box.anchorX + (Math.random() - 0.5) * box.w * 0.45, box.anchorY - box.h * (0.4 + Math.random() * 0.4), 0, 15, 1);
+          }
+        }
+        if (sm.wobbleAnim > 0) {
+          sm.wobbleAnim = Math.max(0, sm.wobbleAnim - clampedDt * 1.6);
+        }
+
+        // Doğal göz kırpma döngüsü
+        if (sm.blinkProgress > 0) {
+          sm.blinkProgress = Math.max(0, sm.blinkProgress - clampedDt * 5.8);
+        } else {
+          sm.blinkTimer -= clampedDt;
+          if (sm.blinkTimer <= 0) {
+            sm.blinkProgress = 1.0;
+            sm.blinkTimer = 2.8 + Math.random() * 4.8;
+          }
+        }
+
+        // Ara sıra kendi kendine minik üşüme titremesi
+        sm.nextAutoShiver -= clampedDt;
+        if (sm.nextAutoShiver <= 0 && !sm.dancing && !this.partyDanceAll) {
+          sm.shiverAnim = 0.75;
+          sm.nextAutoShiver = 24 + Math.random() * 36;
+        }
+
+        // Fare yaklaşınca kardan adam merakla hafifçe fareye doğru eğilsin
+        const dxCursor = this.cursorPos.x - sm.x;
+        const dyCursor = this.cursorPos.y - (sm.y - 90);
+        const distCursor = Math.hypot(dxCursor, dyCursor);
+        const targetLook = (distCursor < 240 && distCursor > 10)
+          ? Math.max(-0.07, Math.min(0.07, (dxCursor / 240) * 0.075))
+          : 0;
+        sm.lookTilt += (targetLook - sm.lookTilt) * Math.min(1, clampedDt * 5.5);
+
         if (sm.grounded && (!this.dragState || this.dragState.item !== sm)) {
           sm.y = this._groundedAnchorY(sm.x);
         }
@@ -709,8 +897,28 @@
           b.vx = -Math.abs(b.vx) * 0.45;
         }
 
-        // Açık pencerelere hızlı kartopu çarparsa patlasın!
+        // Hızlı fırlatılan kartopu bir kardan adama çarparsa komik şaşkın sallanma tepkisi!
         const speed = Math.hypot(b.vx, b.vy);
+        let hitSnowman = false;
+        if (speed > 230) {
+          for (const sm of this.snowmen) {
+            if (b.ignoreSnowmanId && sm.id === b.ignoreSnowmanId) continue;
+            const box = this._getSnowmanBox(sm);
+            if (b.x >= box.x + box.w * 0.16 && b.x <= box.x + box.w * 0.84 &&
+                b.y >= box.y + box.h * 0.12 && b.y <= box.y + box.h * 0.92) {
+              sm.wobbleAnim = 1.0;
+              sm.wobbleDir = Math.sign(b.vx) || 1;
+              sm.blinkProgress = 1.0;
+              this._splatSnowball(b, false);
+              this.snowballs.splice(i, 1);
+              hitSnowman = true;
+              break;
+            }
+          }
+        }
+        if (hitSnowman) continue;
+
+        // Açık pencerelere hızlı kartopu çarparsa patlasın!
         let hitWindow = false;
         if (speed > 260 && activeWindows && activeWindows.length > 0) {
           for (const win of activeWindows) {
@@ -796,7 +1004,7 @@
         ctx.fill();
         ctx.restore();
 
-        // Elastic pop-in animasyonu (yeni kardan adam oluşturulduğunda)
+        // Elastic pop-in animasyonu (yeni kardan adam oluşturulduğunda / görünüm değiştiğinde)
         let popScaleX = 1;
         let popScaleY = 1;
         if (sm.popAnim > 0) {
@@ -806,14 +1014,53 @@
           popScaleY = 2 - elastic;
         }
 
+        // Mutlu zıplama (parabolik sıçrama + yumuşak iniş esnemesi)
+        let hopOffsetY = 0;
+        let hopSquashX = 1;
+        let hopSquashY = 1;
+        let hopTilt = 0;
+        if (sm.hopAnim > 0) {
+          const p = 1 - sm.hopAnim; // 0 -> 1
+          hopOffsetY = -Math.sin(p * Math.PI) * Math.min(58, box.h * 0.28);
+          hopTilt = Math.sin(p * Math.PI * 2) * 0.14;
+          const stretch = Math.sin(p * Math.PI) * 0.09;
+          hopSquashX = 1 - stretch * 0.6;
+          hopSquashY = 1 + stretch;
+        }
+
+        // Kar Dansı (sağ tıkla veya 2027 havai fişek kutlamasında otomatik!)
+        const isDancing = sm.dancing || this.partyDanceAll;
+        let danceY = 0;
+        let danceTilt = 0;
+        let danceSquash = 1;
+        if (isDancing && !isHeld) {
+          const beat = this.time * 6.2 + sm.swayPhase;
+          danceY = -Math.abs(Math.sin(beat)) * 14;
+          danceTilt = Math.sin(beat * 0.5) * 0.11;
+          danceSquash = 1 + Math.sin(beat * 2) * 0.035;
+        }
+
+        // Üşüme titremesi
+        const shiverX = sm.shiverAnim > 0 ? Math.sin(this.time * 62 + sm.id) * 3.2 * sm.shiverAnim : 0;
+
+        // Kartopu çarpma şaşkın sallanması
+        const wobbleTilt = sm.wobbleAnim > 0
+          ? Math.sin(sm.wobbleAnim * Math.PI * 4) * 0.20 * sm.wobbleAnim * sm.wobbleDir
+          : 0;
+
         const idleTilt = Math.sin(this.time * sm.swaySpeed + sm.swayPhase) * sm.swayAmp;
-        const tilt = isHeld ? sm.dragTilt : idleTilt;
-        const breathe = 1 + Math.sin(this.time * (sm.swaySpeed * 0.8) + sm.swayPhase) * 0.004;
+        const tilt = isHeld
+          ? sm.dragTilt
+          : (idleTilt + sm.lookTilt + hopTilt + danceTilt + wobbleTilt);
+        const breathe = 1 + Math.sin(this.time * (sm.swaySpeed * 0.8) + sm.swayPhase) * 0.005;
 
         ctx.save();
-        ctx.translate(box.anchorX, box.anchorY);
+        ctx.translate(box.anchorX + shiverX, box.anchorY + hopOffsetY + danceY);
         ctx.rotate(tilt);
-        ctx.scale((1 / breathe) * popScaleX, breathe * popScaleY);
+        ctx.scale(
+          (1 / breathe) * popScaleX * hopSquashX * (1 / danceSquash),
+          breathe * popScaleY * hopSquashY * danceSquash
+        );
 
         if (isHeld) {
           ctx.shadowColor = 'rgba(125, 211, 252, 0.55)';
@@ -830,6 +1077,38 @@
         }
 
         ctx.drawImage(rec.img, -box.w / 2, -box.h, box.w, box.h);
+
+        // Doğal göz kırpma efekti (kardan adamın tam göz konumuna oturan yumuşak kar göz kapağı)
+        if (sm.blinkProgress > 0.08) {
+          const eyes = SNOWMAN_EYES[sm.key];
+          if (eyes) {
+            const closeAmt = Math.sin(sm.blinkProgress * Math.PI); // 0 -> 1 -> 0
+            if (closeAmt > 0.15) {
+              ctx.save();
+              ctx.shadowBlur = 0;
+              ctx.shadowOffsetY = 0;
+              const er = box.w * eyes.r;
+              for (const [exFrac, eyFrac] of [[eyes.lx, eyes.ly], [eyes.rx, eyes.ry]]) {
+                const ex = -box.w / 2 + box.w * exFrac;
+                const ey = -box.h + box.h * eyFrac;
+                ctx.fillStyle = '#edf5ff';
+                ctx.beginPath();
+                ctx.ellipse(ex, ey, er * 1.12, er * 1.05 * closeAmt, 0, 0, Math.PI * 2);
+                ctx.fill();
+                // Kapalı gözde sevimli gülümseyen kirpik yay çizgisi
+                if (closeAmt > 0.55) {
+                  ctx.strokeStyle = 'rgba(40, 56, 82, 0.85)';
+                  ctx.lineWidth = Math.max(1.2, box.w * 0.01);
+                  ctx.lineCap = 'round';
+                  ctx.beginPath();
+                  ctx.arc(ex, ey + er * 0.18, er * 0.68, Math.PI * 1.15, Math.PI * 1.85);
+                  ctx.stroke();
+                }
+              }
+              ctx.restore();
+            }
+          }
+        }
 
         if (this.ambientFlash.intensity > 0.02) {
           ctx.shadowBlur = 0;

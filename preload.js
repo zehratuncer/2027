@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('winterAPI', {
   setInteractive: (interactive) => ipcRenderer.send('overlay:set-interactive', Boolean(interactive)),
   notifyCelebrationState: (active) => ipcRenderer.send('celebration:state', Boolean(active)),
   saveLayout: (patch) => ipcRenderer.send('layout:save', patch),
+  openSnowmanMenu: (info) => ipcRenderer.send('snowman:context-menu', info),
   onStateChange: (callback) => {
     const handler = (_event, state) => callback(state);
     ipcRenderer.on('state:update', handler);
