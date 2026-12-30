@@ -4,7 +4,9 @@
   "description": "Windows masaüstü için gerçekçi 2027 yılbaşı kar, kardan adam, geri sayım ve havai fişek overlay uygulaması",
   "main": "main.js",
   "scripts": {
-    "start": "node scripts/launch.js"
+    "start": "node scripts/launch.js",
+    "build:tracker": "dotnet build tracker/WindowTracker.csproj -c Release --nologo",
+    "tracker:dump": "tracker\\bin\\Release\\net10.0-windows\\WindowTracker.exe --dump"
   },
   "keywords": [
     "electron",

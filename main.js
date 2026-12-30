@@ -1,4 +1,6 @@
+const fs = require('fs');
 const path = require('path');
+const { spawn } = require('child_process');
 const { app, BrowserWindow, Tray, Menu, screen, ipcMain, nativeImage } = require('electron');
 
 // Tek örnek (single-instance) kilidi: overlay birden fazla kez açılmasın
@@ -12,6 +14,8 @@ app.commandLine.appendSwitch('enable-transparent-visuals');
 
 let overlayWindow = null;
 let tray = null;
+let trackerProc = null;
+let isQuitting = false;
 
 const appState = {
   visible: true,
@@ -20,7 +24,13 @@ const appState = {
   windowSnowEnabled: true,
   countdownVisible: true,
   soundEnabled: true,
-  showPhase1Guide: true
+  showTrackerPreview: true
+};
+
+let latestWindowsPayload = {
+  connected: false,
+  windows: [],
+  timestamp: 0
 };
 
 function getPrimaryMetrics() {
@@ -38,12 +48,121 @@ function broadcastState() {
   }
 }
 
+function broadcastWindows() {
+  if (overlayWindow && !overlayWindow.isDestroyed()) {
+    overlayWindow.webContents.send('windows:update', latestWindowsPayload);
+  }
+}
+
 function syncOverlayBounds() {
   if (!overlayWindow || overlayWindow.isDestroyed()) return;
   const metrics = getPrimaryMetrics();
   const { x, y, width, height } = metrics.workArea;
   overlayWindow.setBounds({ x, y, width, height });
   overlayWindow.webContents.send('display:metrics', metrics);
+}
+
+function mapPhysicalFrameToOverlay(rawFrame) {
+  const metrics = getPrimaryMetrics();
+  const physWork = rawFrame.workArea;
+  if (!physWork || physWork.w <= 0 || physWork.h <= 0) {
+    return [];
+  }
+
+  // Fiziksel pikselleri Electron çalışma alanı DIP koordinatlarına birebir ölçekle (100%-200% DPI uyumlu)
+  const scaleX = metrics.workArea.width / physWork.w;
+  const scaleY = metrics.workArea.height / physWork.h;
+
+  return (rawFrame.windows || []).map((w) => ({
+    id: w.id,
+    title: w.title,
+    x: (w.x - physWork.x) * scaleX,
+    y: (w.y - physWork.y) * scaleY,
+    w: w.w * scaleX,
+    h: w.h * scaleY,
+    z: w.z,
+    segments: (w.segments || []).map((s) => ({
+      x1: (s.x1 - physWork.x) * scaleX,
+      x2: (s.x2 - physWork.x) * scaleX
+    }))
+  }));
+}
+
+function startWindowTracker() {
+  const exePath = path.join(__dirname, 'tracker', 'bin', 'Release', 'net10.0-windows', 'WindowTracker.exe');
+  if (!fs.existsSync(exePath)) {
+    console.error('[WindowTracker] Derlenmiş EXE bulunamadı:', exePath);
+    latestWindowsPayload = { connected: false, windows: [], timestamp: Date.now() };
+    broadcastWindows();
+    return;
+  }
+
+  trackerProc = spawn(
+    exePath,
+    [
+      '--ignore-pid', String(process.pid),
+      '--parent-pid', String(process.pid),
+      '--interval', '33'
+    ],
+    {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe']
+    }
+  );
+
+  let stdoutBuffer = '';
+
+  trackerProc.stdout.setEncoding('utf8');
+  trackerProc.stdout.on('data', (chunk) => {
+    stdoutBuffer += chunk;
+    let newlineIndex;
+    while ((newlineIndex = stdoutBuffer.indexOf('\n')) !== -1) {
+      const line = stdoutBuffer.slice(0, newlineIndex).trim();
+      stdoutBuffer = stdoutBuffer.slice(newlineIndex + 1);
+      if (!line) continue;
+
+      try {
+        const parsed = JSON.parse(line);
+        const mapped = mapPhysicalFrameToOverlay(parsed);
+        latestWindowsPayload = {
+          connected: true,
+          windows: mapped,
+          timestamp: Date.now()
+        };
+        broadcastWindows();
+      } catch (err) {
+        console.error('[WindowTracker] JSON ayrıştırma hatası:', err.message);
+      }
+    }
+  });
+
+  trackerProc.stderr.setEncoding('utf8');
+  trackerProc.stderr.on('data', (msg) => {
+    console.error('[WindowTracker stderr]', msg.trim());
+  });
+
+  trackerProc.on('exit', (code) => {
+    trackerProc = null;
+    latestWindowsPayload = { connected: false, windows: [], timestamp: Date.now() };
+    broadcastWindows();
+    if (!isQuitting) {
+      console.warn(`[WindowTracker] Beklenmedik şekilde kapandı (kod: ${code}), 2 sn sonra yeniden başlatılacak.`);
+      setTimeout(() => {
+        if (!isQuitting) startWindowTracker();
+      }, 2000);
+    }
+  });
+}
+
+function stopWindowTracker() {
+  if (trackerProc && !trackerProc.killed) {
+    try {
+      trackerProc.kill();
+    } catch {
+      // yoksay
+    }
+    trackerProc = null;
+  }
 }
 
 function createOverlayWindow() {
@@ -78,8 +197,6 @@ function createOverlayWindow() {
 
   // Tüm fare tıklamalarını altındaki masaüstüne ve açık pencerelere geçir
   overlayWindow.setIgnoreMouseEvents(true, { forward: true });
-
-  // Her zaman normal pencerelerin üzerinde kalsın (workArea kullandığımız için görev çubuğu kapanmaz)
   overlayWindow.setAlwaysOnTop(true, 'screen-saver');
 
   overlayWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
@@ -89,6 +206,7 @@ function createOverlayWindow() {
       overlayWindow.showInactive();
     }
     broadcastState();
+    broadcastWindows();
     overlayWindow.webContents.send('display:metrics', getPrimaryMetrics());
   });
 
@@ -100,7 +218,7 @@ function createOverlayWindow() {
 function buildTrayMenu() {
   return Menu.buildFromTemplate([
     {
-      label: '❄ 2027 Kış Masaüstü (Faz 1)',
+      label: '❄ 2027 Kış Masaüstü (Faz 2)',
       enabled: false
     },
     { type: 'separator' },
@@ -191,11 +309,11 @@ function buildTrayMenu() {
     },
     { type: 'separator' },
     {
-      label: 'Faz 1 Test Kılavuzunu Göster',
+      label: 'Faz 2 Pencere Takip Önizlemesi',
       type: 'checkbox',
-      checked: appState.showPhase1Guide,
+      checked: appState.showTrackerPreview,
       click: (item) => {
-        appState.showPhase1Guide = item.checked;
+        appState.showTrackerPreview = item.checked;
         broadcastState();
       }
     },
@@ -244,15 +362,25 @@ ipcMain.handle('state:get', () => ({
   metrics: getPrimaryMetrics()
 }));
 
+ipcMain.handle('windows:get', () => latestWindowsPayload);
+
 app.whenReady().then(() => {
   createOverlayWindow();
   createTray();
+  startWindowTracker();
 
   screen.on('display-metrics-changed', () => {
     syncOverlayBounds();
   });
 });
 
+app.on('before-quit', () => {
+  isQuitting = true;
+  stopWindowTracker();
+});
+
 app.on('window-all-closed', () => {
+  isQuitting = true;
+  stopWindowTracker();
   app.quit();
 });
