@@ -210,11 +210,25 @@
     return countdown.isInteracting() || snowdriftAndMen.isDragging();
   }
 
+  function isPointInTaskbar(px, py) {
+    // Ekranın en alt 12px şeridi gizli görev çubuğunu çağırmak için her zaman tıklama geçirir
+    if (py >= viewport.height - 12) return true;
+    const tb = trackerData.taskbar;
+    if (!tb) return false;
+    return px >= tb.x && px <= tb.x + tb.w && py >= tb.y - 4 && py <= tb.y + tb.h;
+  }
+
   function syncCursorHoverFromTracker(cursor) {
     if (!cursor || !isOverlayActive()) {
       if (!isAnyOverlayDragging()) {
         setInteractiveState(false, 'default');
       }
+      return;
+    }
+
+    // Fare gizli görev çubuğu tetikleme şeridindeyse veya görev çubuğu açıldıysa overlay'i hemen pasif yap
+    if (!isAnyOverlayDragging() && isPointInTaskbar(cursor.x, cursor.y)) {
+      setInteractiveState(false, 'default');
       return;
     }
 
@@ -278,6 +292,11 @@
     window.addEventListener('mousemove', (e) => {
       lastNativeMouseMove = performance.now();
       if (!isOverlayActive()) {
+        setInteractiveState(false, 'default');
+        return;
+      }
+
+      if (!isAnyOverlayDragging() && isPointInTaskbar(e.clientX, e.clientY)) {
         setInteractiveState(false, 'default');
         return;
       }

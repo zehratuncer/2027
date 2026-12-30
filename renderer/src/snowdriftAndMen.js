@@ -253,9 +253,14 @@
         }
       }
 
+      // Ekranın en alt 12px şeridinde etkileşimi tetikleme ki gizli Windows görev çubuğu fareyle kolayca açılsın
+      if (py >= this.height - 12) {
+        return null;
+      }
+
       // 3) Yerde biriken kar örtüsü (açık bir pencere üstünü kapatmıyorsa avuçlanabilir)
       const snowH = this.getSnowHeightAt(px);
-      if (snowH >= 3 && py >= this.height - snowH - 14 && py <= this.height) {
+      if (snowH >= 3 && py >= this.height - snowH - 14 && py <= this.height - 12) {
         let coveredByWindow = false;
         for (let i = 0; i < activeWindows.length; i++) {
           const w = activeWindows[i];

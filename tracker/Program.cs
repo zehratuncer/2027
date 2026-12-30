@@ -206,6 +206,13 @@ internal static class Program
         [property: JsonPropertyName("h")] int H
     );
 
+    private sealed record TaskbarRectDto(
+        [property: JsonPropertyName("x")] int X,
+        [property: JsonPropertyName("y")] int Y,
+        [property: JsonPropertyName("w")] int W,
+        [property: JsonPropertyName("h")] int H
+    );
+
     private sealed record FrameDto(
         [property: JsonPropertyName("workArea")] WorkAreaDto WorkArea,
         [property: JsonPropertyName("desktopMode")] bool DesktopMode,
@@ -213,7 +220,8 @@ internal static class Program
         [property: JsonPropertyName("windows")] List<WindowDto> Windows,
         [property: JsonPropertyName("icons")] List<DesktopIconDto> Icons,
         [property: JsonPropertyName("iconDrag")] IconDragDto? IconDrag,
-        [property: JsonPropertyName("cursor")] CursorDto? Cursor
+        [property: JsonPropertyName("cursor")] CursorDto? Cursor,
+        [property: JsonPropertyName("taskbar")] TaskbarRectDto? Taskbar
     );
 
     private static List<CachedIcon> _cachedIcons = new();
@@ -765,6 +773,19 @@ internal static class Program
             Console.Error.WriteLine($"[SUMMARY] desktopMode={desktopMode} hasMax={hasFullscreenOrMaximized} windows={windows.Count} visibleIcons={visibleIcons.Count}");
         }
 
+        // Otomatik gizlenen görev çubuğu (Shell_TrayWnd) şu an açık/görünür mü?
+        TaskbarRectDto? taskbarDto = null;
+        IntPtr trayWnd = FindWindow("Shell_TrayWnd", null);
+        if (trayWnd != IntPtr.Zero && IsWindowVisible(trayWnd) && GetWindowRect(trayWnd, out RECT tbRect))
+        {
+            // Görev çubuğu gizliyken ekranın en altında 1-2px görünür; açıldığında yüksekliği büyür
+            bool poppedUp = tbRect.Height >= 12 && tbRect.Top < work.Bottom - 6;
+            if (poppedUp)
+            {
+                taskbarDto = new TaskbarRectDto(tbRect.Left, tbRect.Top, tbRect.Width, tbRect.Height);
+            }
+        }
+
         return new FrameDto(
             WorkArea: new WorkAreaDto(work.Left, work.Top, work.Width, work.Height),
             DesktopMode: desktopMode,
@@ -772,7 +793,8 @@ internal static class Program
             Windows: windows,
             Icons: visibleIcons,
             IconDrag: activeIconDrag,
-            Cursor: cursorDto
+            Cursor: cursorDto,
+            Taskbar: taskbarDto
         );
     }
 
