@@ -800,7 +800,9 @@ ipcMain.on('snowman:context-menu', (_event, info) => {
   const keyLabels = {
     classic: 'Klasik Silindir Şapkalı',
     beanie: 'Bordo Bereli',
-    small: 'Kulaklıklı Mini'
+    small: 'Kulaklıklı Mini',
+    santa: 'Noel Şapkalı',
+    cool: 'Güneş Gözlüklü'
   };
 
   const sendSnowmanAction = (cmd, payload = {}) => {
@@ -840,6 +842,18 @@ ipcMain.on('snowman:context-menu', (_event, info) => {
           type: 'radio',
           checked: info.key === 'small',
           click: () => sendSnowmanAction('set-style', { key: 'small' })
+        },
+        {
+          label: '🎅 Noel Şapkalı (Yılbaşı)',
+          type: 'radio',
+          checked: info.key === 'santa',
+          click: () => sendSnowmanAction('set-style', { key: 'santa' })
+        },
+        {
+          label: '🕶️ Havalı Güneş Gözlüklü',
+          type: 'radio',
+          checked: info.key === 'cool',
+          click: () => sendSnowmanAction('set-style', { key: 'cool' })
         },
         { type: 'separator' },
         {

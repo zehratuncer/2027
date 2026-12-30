@@ -19,14 +19,17 @@
       hatPivotY: 0.18
     },
     { key: 'beanie', src: './assets/snowman_beanie.png' },
-    { key: 'small', src: './assets/snowman_small.png' }
+    { key: 'small', src: './assets/snowman_small.png' },
+    { key: 'santa', src: './assets/snowman_santa.png' },
+    { key: 'cool', src: './assets/snowman_cool.png' }
   ];
 
   // Her 3B kardan adam görseli için ölçülmüş tam göz koordinatları (doğal göz kırpma animasyonu için)
   const SNOWMAN_EYES = {
     classic: { lx: 0.396, ly: 0.279, rx: 0.538, ry: 0.284, r: 0.036 },
     beanie:  { lx: 0.464, ly: 0.261, rx: 0.596, ry: 0.264, r: 0.036 },
-    small:   { lx: 0.393, ly: 0.338, rx: 0.549, ry: 0.337, r: 0.038 }
+    small:   { lx: 0.393, ly: 0.338, rx: 0.549, ry: 0.337, r: 0.038 },
+    santa:   { lx: 0.460, ly: 0.262, rx: 0.582, ry: 0.261, r: 0.036 }
   };
 
   const HIT_REACTIONS = [
@@ -556,7 +559,7 @@
 
     applySavedSnowmen(list) {
       if (!Array.isArray(list) || list.length === 0) return;
-      const validKeys = new Set(['classic', 'beanie', 'small']);
+      const validKeys = new Set(['classic', 'beanie', 'small', 'santa', 'cool']);
       const restored = [];
       for (const item of list.slice(0, MAX_SNOWMEN)) {
         if (!item || !validKeys.has(item.key)) continue;
@@ -1061,7 +1064,7 @@
       if (combinedR < 52) {
         key = 'small';
       } else {
-        const choices = ['classic', 'beanie', 'small'];
+        const choices = ['santa', 'cool', 'classic', 'beanie', 'small'];
         key = choices[this.nextBuiltCatalogIdx % choices.length];
         this.nextBuiltCatalogIdx++;
       }
@@ -1605,14 +1608,16 @@
           ctx.drawImage(rec.img, -box.w / 2, -box.h, box.w, box.h);
         }
 
-        // Doğal göz kırpma efekti (kardan adamın tam göz konumuna oturan yumuşak kar göz kapağı)
+        // Doğal göz kırpma (veya güneş gözlüklü modelde cam parıltısı!)
         if (sm.blinkProgress > 0.08) {
           const eyes = SNOWMAN_EYES[sm.key];
           if (eyes) {
             const closeAmt = Math.sin(sm.blinkProgress * Math.PI); // 0 -> 1 -> 0
             if (closeAmt > 0.15) {
               ctx.save();
+              ctx.shadowColor = 'transparent';
               ctx.shadowBlur = 0;
+              ctx.shadowOffsetX = 0;
               ctx.shadowOffsetY = 0;
               const er = box.w * eyes.r;
               for (const [exFrac, eyFrac] of [[eyes.lx, eyes.ly], [eyes.rx, eyes.ry]]) {
@@ -1622,7 +1627,6 @@
                 ctx.beginPath();
                 ctx.ellipse(ex, ey, er * 1.12, er * 1.05 * closeAmt, 0, 0, Math.PI * 2);
                 ctx.fill();
-                // Kapalı gözde sevimli gülümseyen kirpik yay çizgisi
                 if (closeAmt > 0.55) {
                   ctx.strokeStyle = 'rgba(40, 56, 82, 0.85)';
                   ctx.lineWidth = Math.max(1.2, box.w * 0.01);
@@ -1632,6 +1636,29 @@
                   ctx.stroke();
                 }
               }
+              ctx.restore();
+            }
+          } else if (sm.key === 'cool') {
+            // Güneş gözlüğü camında havalı parıltı yıldızı!
+            const shine = Math.sin(sm.blinkProgress * Math.PI);
+            if (shine > 0.2) {
+              ctx.save();
+              ctx.shadowColor = 'transparent';
+              ctx.shadowBlur = 0;
+              ctx.shadowOffsetX = 0;
+              ctx.shadowOffsetY = 0;
+              const sx = -box.w / 2 + box.w * 0.58;
+              const sy = -box.h + box.h * 0.22;
+              const sr = box.w * 0.055 * shine;
+              ctx.strokeStyle = `rgba(255, 255, 255, ${(shine * 0.95).toFixed(2)})`;
+              ctx.lineWidth = 1.6;
+              ctx.lineCap = 'round';
+              ctx.beginPath();
+              ctx.moveTo(sx - sr, sy);
+              ctx.lineTo(sx + sr, sy);
+              ctx.moveTo(sx, sy - sr);
+              ctx.lineTo(sx, sy + sr);
+              ctx.stroke();
               ctx.restore();
             }
           }
@@ -1744,9 +1771,12 @@
       ctx.closePath();
       ctx.fill();
 
+      ctx.shadowColor = 'transparent';
       ctx.shadowBlur = 0;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 0;
       ctx.strokeStyle = borderColor;
-      ctx.lineWidth = 1.3;
+      ctx.lineWidth = 1.2;
       ctx.stroke();
 
       const arrowX = Math.max(x + 12, Math.min(x + w - 12, cx));
