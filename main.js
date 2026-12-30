@@ -745,6 +745,111 @@ ipcMain.on('layout:save', (_event, patch) => {
   scheduleSaveSettings();
 });
 
+// Kardan adam sağ tık menüsü (yerel Windows menüsü — odak/başlık sorunu üretmez!)
+ipcMain.on('snowman:context-menu', (_event, info) => {
+  if (!overlayWindow || overlayWindow.isDestroyed() || !info || !info.id) return;
+
+  const keyLabels = {
+    classic: 'Klasik Silindir Şapkalı',
+    beanie: 'Bordo Bereli',
+    small: 'Kulaklıklı Mini'
+  };
+
+  const sendSnowmanAction = (cmd, payload = {}) => {
+    if (overlayWindow && !overlayWindow.isDestroyed()) {
+      overlayWindow.webContents.send('app:action', {
+        type: 'snowman-cmd',
+        id: info.id,
+        cmd,
+        ...payload
+      });
+    }
+  };
+
+  const menu = Menu.buildFromTemplate([
+    {
+      label: `⛄ Kardan Adam (${keyLabels[info.key] || 'Özel'})`,
+      enabled: false
+    },
+    { type: 'separator' },
+    {
+      label: '🎭 Görünümünü Değiştir',
+      submenu: [
+        {
+          label: '🎩 Klasik Silindir Şapkalı',
+          type: 'radio',
+          checked: info.key === 'classic',
+          click: () => sendSnowmanAction('set-style', { key: 'classic' })
+        },
+        {
+          label: '🧶 Bordo Bereli (El Sallayan)',
+          type: 'radio',
+          checked: info.key === 'beanie',
+          click: () => sendSnowmanAction('set-style', { key: 'beanie' })
+        },
+        {
+          label: '🎧 Kulaklıklı Mini Kardan Adam',
+          type: 'radio',
+          checked: info.key === 'small',
+          click: () => sendSnowmanAction('set-style', { key: 'small' })
+        },
+        { type: 'separator' },
+        {
+          label: '🎲 Rastgele Değiştir',
+          click: () => sendSnowmanAction('random-style')
+        }
+      ]
+    },
+    {
+      label: '✨ Animasyonlar',
+      submenu: [
+        {
+          label: '😄 Mutlu Zıplama!',
+          click: () => sendSnowmanAction('hop')
+        },
+        {
+          label: '💃 Kar Dansı',
+          type: 'checkbox',
+          checked: Boolean(info.dancing),
+          click: () => sendSnowmanAction('toggle-dance')
+        },
+        {
+          label: '❄️ Üşüme Titremesi',
+          click: () => sendSnowmanAction('shiver')
+        },
+        {
+          label: '🎯 Etrafa Kar Püskürt!',
+          click: () => sendSnowmanAction('snow-fountain')
+        }
+      ]
+    },
+    {
+      label: '📏 Boyut',
+      submenu: [
+        {
+          label: '➕ Büyüt (+15%)',
+          click: () => sendSnowmanAction('resize', { factor: 1.15 })
+        },
+        {
+          label: '➖ Küçült (-15%)',
+          click: () => sendSnowmanAction('resize', { factor: 0.87 })
+        },
+        {
+          label: '↺ Normal Boyut',
+          click: () => sendSnowmanAction('resize', { absolute: info.key === 'small' ? 0.72 : 1.0 })
+        }
+      ]
+    },
+    { type: 'separator' },
+    {
+      label: '🗑️ Bu Kardan Adamı Sil',
+      click: () => sendSnowmanAction('delete')
+    }
+  ]);
+
+  menu.popup({ window: overlayWindow });
+});
+
 app.whenReady().then(() => {
   loadPersistedSettings();
   createOverlayWindow();

@@ -60,12 +60,14 @@
     },
     onMidnightReached: () => {
       fireworks.start();
+      snowdriftAndMen.setPartyDanceMode(true);
       if (window.winterAPI && window.winterAPI.notifyCelebrationState) {
         window.winterAPI.notifyCelebrationState(true);
       }
     },
     onCelebrationEnded: () => {
       fireworks.stop();
+      snowdriftAndMen.setPartyDanceMode(false);
       if (window.winterAPI && window.winterAPI.notifyCelebrationState) {
         window.winterAPI.notifyCelebrationState(false);
       }
@@ -392,6 +394,25 @@
       }
     };
 
+    window.addEventListener('contextmenu', (e) => {
+      if (!isOverlayActive() || !state.snowdriftEnabled) return;
+      const sm = snowdriftAndMen.getSnowmanAt(e.clientX, e.clientY);
+      if (sm && window.winterAPI && window.winterAPI.openSnowmanMenu) {
+        e.preventDefault();
+        window.winterAPI.openSnowmanMenu({
+          id: sm.id,
+          key: sm.key,
+          sizeScale: sm.sizeScale,
+          dancing: sm.dancing
+        });
+      }
+    });
+
+    window.addEventListener('dblclick', (e) => {
+      if (!isOverlayActive() || !state.snowdriftEnabled) return;
+      snowdriftAndMen.handleDoubleClick(e.clientX, e.clientY);
+    });
+
     window.addEventListener('mouseup', endDrag);
     window.addEventListener('blur', () => {
       if (countdown.isInteracting()) {
@@ -521,6 +542,15 @@
         } else if (action.type === 'real-midnight') {
           countdown.triggerRealMidnight();
           applyState();
+        } else if (action.type === 'snowman-cmd') {
+          const result = snowdriftAndMen.executeSnowmanCommand(action.id, action.cmd, action);
+          if (result === 'deleted') {
+            showToast('🗑️ Kardan adam kar tanelerine dönüştü!');
+          } else if (result === 'styled') {
+            showToast('🎭 Kardan adamın görünümü değiştirildi!');
+          } else if (result === 'dance-on') {
+            showToast('💃 Kar dansı başladı!');
+          }
         } else if (action.type === 'stop-celebration') {
           countdown.stopCelebration();
           fireworks.clear();
