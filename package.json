@@ -1,0 +1,21 @@
+{
+  "name": "winter-desktop-2027",
+  "version": "0.1.0",
+  "description": "Windows masaüstü için gerçekçi 2027 yılbaşı kar, kardan adam, geri sayım ve havai fişek overlay uygulaması",
+  "main": "main.js",
+  "scripts": {
+    "start": "node scripts/launch.js"
+  },
+  "keywords": [
+    "electron",
+    "windows",
+    "overlay",
+    "snow",
+    "new-year-2027",
+    "fireworks"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^35.0.0"
+  }
+}

@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <title>2027 Kış Masaüstü</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <canvas id="overlay-canvas"></canvas>
+
+  <!-- Faz 1 Doğrulama Kılavuzu (Ekranın tam ortasında — gelecekteki sayaç konumu) -->
+  <div id="phase1-guide" class="phase1-guide" aria-hidden="true">
+    <div class="guide-badge">FAZ 1 • ŞEFFAF MASAÜSTÜ OVERLAY</div>
+    <h1 class="guide-title">❄ 2027 Kış Masaüstü Hazır</h1>
+    <p class="guide-subtitle">
+      Bu kart <strong>ekranın tam ortasında</strong> konumlanır (geri sayım sayacı buraya gelecek).
+      Üzerinden masaüstüne ve açık pencerelere tıklayabilirsiniz.
+    </p>
+    <div class="guide-stats">
+      <div class="stat-pill"><span>Tıklama Geçirme</span><strong class="ok">AKTİF</strong></div>
+      <div class="stat-pill"><span>Kar Yoğunluğu</span><strong id="stat-intensity">Normal</strong></div>
+      <div class="stat-pill"><span>Durum</span><strong id="stat-paused">Çalışıyor</strong></div>
+      <div class="stat-pill"><span>Ses</span><strong id="stat-sound">Açık</strong></div>
+      <div class="stat-pill"><span>Çalışma Alanı</span><strong id="stat-bounds">-</strong></div>
+      <div class="stat-pill"><span>FPS</span><strong id="stat-fps">60</strong></div>
+    </div>
+    <p id="guide-toast" class="guide-toast"></p>
+  </div>
+
+  <script src="./src/app.js"></script>
+</body>
+</html>
