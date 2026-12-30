@@ -864,6 +864,14 @@ ipcMain.on('snowman:context-menu', (_event, info) => {
           click: () => sendSnowmanAction('greet-nearest')
         },
         {
+          label: '🎩 Şapka Kaldır / Selam Ver!',
+          click: () => sendSnowmanAction('hat-tip')
+        },
+        {
+          label: '💨 Rüzgârda Şapka Uçuşsun!',
+          click: () => sendSnowmanAction('hat-wind')
+        },
+        {
           label: '🎯 Kartopu Savaşı Başlat!',
           click: () => sendSnowmanAction('start-fight')
         },
