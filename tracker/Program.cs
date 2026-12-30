@@ -28,6 +28,8 @@ internal static class Program
     private const uint SWP_NOACTIVATE = 0x0010;
     private const uint SWP_FRAMECHANGED = 0x0020;
 
+    private const int DWMWA_NCRENDERING_POLICY = 2;
+    private const int DWMNCRP_DISABLED = 1;
     private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
     private const int DWMWA_BORDER_COLOR = 34;
     private const int DWMWCP_DONOTROUND = 1;
@@ -44,6 +46,7 @@ internal static class Program
     private const uint LWA_ALPHA = 0x00000002;
     private const uint OBJID_CLIENT = 0xFFFFFFFCu;
     private const int VK_LBUTTON = 0x01;
+    private const int VK_RBUTTON = 0x02;
 
     private static readonly Guid IID_IAccessible = new("618736E0-3C3D-11CF-810C-00AA00389B71");
     private static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new(-4);
@@ -226,7 +229,8 @@ internal static class Program
     private sealed record CursorDto(
         [property: JsonPropertyName("x")] int X,
         [property: JsonPropertyName("y")] int Y,
-        [property: JsonPropertyName("down")] bool Down
+        [property: JsonPropertyName("down")] bool Down,
+        [property: JsonPropertyName("rightDown")] bool RightDown
     );
 
     private sealed record WorkAreaDto(
@@ -381,6 +385,8 @@ internal static class Program
                 );
             }
 
+            int ncPolicy = DWMNCRP_DISABLED;
+            DwmSetWindowAttribute(hwnd, DWMWA_NCRENDERING_POLICY, ref ncPolicy, sizeof(int));
             int corner = DWMWCP_DONOTROUND;
             DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
             uint noBorder = DWMWA_COLOR_NONE;
@@ -732,10 +738,11 @@ internal static class Program
         {
             long nowMs = Uptime.ElapsedMilliseconds;
             bool leftDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+            bool rightDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
             bool hasCursor = GetCursorPos(out POINT cursor);
             if (hasCursor)
             {
-                cursorDto = new CursorDto(cursor.X, cursor.Y, leftDown);
+                cursorDto = new CursorDto(cursor.X, cursor.Y, leftDown, rightDown);
             }
 
             bool shouldRefreshIcons =
