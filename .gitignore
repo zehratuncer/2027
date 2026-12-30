@@ -4,6 +4,7 @@ node_modules/
 # .NET build artifacts
 tracker/bin/
 tracker/obj/
+tracker/publish/
 
 # Electron build / dist
 dist/

@@ -93,14 +93,22 @@ Windows masaüstünüze doğrudan entegre olan, bilgisayarınızı normal şekil
 
 ---
 
-## 🚀 Kurulum ve Çalıştırma
+## 🚀 İndirme ve Kurulum
 
-### Gereksinimler
-- **Windows 10 / 11**
-- **Node.js 18+**
-- **.NET 10 SDK** *(Win32 takip servisini ilk kez derlemek için)*
+### Seçenek 1: Tek Tıkla Çalıştır *(Node.js veya .NET Kurulumu Gerekmez!)*
 
-### Adımlar
+[**GitHub Releases**](https://github.com/zehratuncer/2027/releases) sayfasından dilediğiniz sürümü indirip doğrudan çalıştırabilirsiniz:
+
+- **`2027-Kis-Masaustu-1.0.0-Portable.exe`** — Kurulumsuz taşınabilir tek dosya; indirip çift tıklamanız yeterli.
+- **`2027-Kis-Masaustu-1.0.0-Setup.exe`** — Klasik Windows kurulum sihirbazı *(Masaüstü + Başlat Menüsü kısayolu ve temiz kaldırma desteği)*.
+
+> **Not:** İlk açılışta Windows SmartScreen imzasız uygulama uyarısı gösterirse **Ek bilgi → Yine de çalıştır** seçeneğini kullanabilirsiniz.
+
+---
+
+### Seçenek 2: Kaynak Koddan Geliştirme / Paketleme
+
+**Gereksinimler:** Windows 10 / 11, **Node.js 18+**, **.NET 10 SDK**
 
 ```powershell
 # 1. Repoyu klonlayın
@@ -110,11 +118,14 @@ cd 2027
 # 2. Bağımlılıkları kurun
 npm install
 
-# 3. Uygulamayı başlatın (WindowTracker ilk çalıştırmada otomatik derlenir)
+# 3. Geliştirme modunda başlatın (WindowTracker ilk çalıştırmada otomatik derlenir)
 npm start
+
+# (İsteğe bağlı) Tek tıkla çalışan Portable.exe + Setup.exe oluşturun (dist/ klasörüne)
+npm run dist
 ```
 
-> **Sessiz Başlatma:** Kurulum sonrası terminal penceresi açmadan başlatmak için klasördeki `2027-Baslat.vbs` dosyasına çift tıklayabilir, sağ alttaki kar tanesi ikonundan **Windows Açılışında Otomatik Başlat** seçeneğini etkinleştirebilirsiniz.
+> **Sessiz Başlatma:** Geliştirme ortamında terminal penceresi açmadan başlatmak için klasördeki `2027-Baslat.vbs` dosyasına çift tıklayabilir, sağ alttaki kar tanesi ikonundan **Windows Açılışında Otomatik Başlat** seçeneğini etkinleştirebilirsiniz.
 
 ---
 
@@ -125,6 +136,7 @@ npm start
 - [x] Canlı büyüyen alt kar örtüsü, kartopu yuvarlama/fırlatma ve otomatik kardan adam inşası
 - [x] 5 özel 3B kardan adam, ayrı şapka/bere fırlama animasyonları, paytak yürüme ve kartopu savaşı
 - [x] Taşınabilir/büyütülebilir 2027 geri sayımı, kırmızı-altın havai fişekler ve stereo ses sentezi
+- [x] Node.js / .NET gerektirmeyen bağımsız Portable `.exe` ve Windows Setup kurulum paketi
 - [ ] Microsoft Store (MSIX) paketleme ve mağaza yayını
 
 ---

@@ -127,11 +127,16 @@ function scheduleSaveSettings() {
   }, 220);
 }
 
+function getLoginItemArgs() {
+  // Paketlenmiş (.exe) modda process.execPath uygulamanın kendisidir, argüman gerekmez.
+  return app.isPackaged ? [] : [__dirname];
+}
+
 function getAutoStartEnabled() {
   try {
     const info = app.getLoginItemSettings({
       path: process.execPath,
-      args: [__dirname]
+      args: getLoginItemArgs()
     });
     return Boolean(info.openAtLogin);
   } catch {
@@ -145,7 +150,7 @@ function setAutoStartEnabled(enabled) {
       openAtLogin: Boolean(enabled),
       openAsHidden: true,
       path: process.execPath,
-      args: [__dirname]
+      args: getLoginItemArgs()
     });
     return true;
   } catch (err) {
@@ -357,10 +362,22 @@ function getOverlayHwndDecimal() {
   return '0';
 }
 
+function resolveWindowTrackerPath() {
+  const candidates = app.isPackaged
+    ? [
+        path.join(process.resourcesPath, 'tracker', 'WindowTracker.exe')
+      ]
+    : [
+        path.join(__dirname, 'tracker', 'bin', 'Release', 'net10.0-windows', 'WindowTracker.exe'),
+        path.join(__dirname, 'tracker', 'publish', 'win-x64', 'WindowTracker.exe')
+      ];
+  return candidates.find((p) => fs.existsSync(p)) || candidates[0];
+}
+
 function startWindowTracker() {
   if (trackerProc && !trackerProc.killed) return;
 
-  const exePath = path.join(__dirname, 'tracker', 'bin', 'Release', 'net10.0-windows', 'WindowTracker.exe');
+  const exePath = resolveWindowTrackerPath();
   if (!fs.existsSync(exePath)) {
     console.error('[WindowTracker] Derlenmiş EXE bulunamadı:', exePath);
     latestWindowsPayload = {
