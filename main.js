@@ -200,8 +200,18 @@ function syncOverlayVisibility(forceReassert = false) {
     if (overlayWindow.isMinimized()) {
       overlayWindow.restore();
     }
-    overlayWindow.showInactive();
-    overlayWindow.setAlwaysOnTop(true, 'floating');
+    if (!overlayWindow.isVisible()) {
+      overlayWindow.showInactive();
+    }
+    // Normal modda açık uygulamaların arkasında (masaüstünün hemen üstünde) kal;
+    // yalnızca 1 Ocak 2027 gece yarısı kutlamasında en öne çık!
+    if (celebrationForceShow) {
+      if (!overlayWindow.isAlwaysOnTop()) {
+        overlayWindow.setAlwaysOnTop(true, 'floating');
+      }
+    } else if (overlayWindow.isAlwaysOnTop()) {
+      overlayWindow.setAlwaysOnTop(false);
+    }
   } else {
     isOverlayInteractive = false;
     overlayWindow.setIgnoreMouseEvents(true, { forward: true });
@@ -314,7 +324,8 @@ function mapPhysicalFrameToOverlay(rawFrame) {
         x: (rawFrame.cursor.x - physWork.x) * scaleX,
         y: (rawFrame.cursor.y - physWork.y) * scaleY,
         down: Boolean(rawFrame.cursor.down),
-        rightDown: Boolean(rawFrame.cursor.rightDown)
+        rightDown: Boolean(rawFrame.cursor.rightDown),
+        overDesktop: rawFrame.cursor.overDesktop !== false
       }
     : null;
 
@@ -518,7 +529,7 @@ function createOverlayWindow() {
     fullscreenable: false,
     skipTaskbar: true,
     focusable: false,
-    alwaysOnTop: true,
+    alwaysOnTop: false,
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -530,7 +541,6 @@ function createOverlayWindow() {
 
   overlayWindow.setMenu(null);
   overlayWindow.setIgnoreMouseEvents(true, { forward: true });
-  overlayWindow.setAlwaysOnTop(true, 'floating');
 
   overlayWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
