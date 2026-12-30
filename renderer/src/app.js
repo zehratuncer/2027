@@ -14,6 +14,7 @@
     paused: false,
     snowIntensity: 'normal',
     windowSnowEnabled: true,
+    desktopOnlyMode: true,
     countdownVisible: true,
     soundEnabled: true,
     showTrackerPreview: false
@@ -21,7 +22,10 @@
 
   let trackerData = {
     connected: false,
+    desktopMode: true,
+    hasFullscreenOrMaximized: false,
     windows: [],
+    icons: [],
     timestamp: 0
   };
 
@@ -36,6 +40,14 @@
     width: viewport.width,
     height: viewport.height
   });
+
+  function isOverlayActive() {
+    if (!state.visible) return false;
+    if (state.desktopOnlyMode && trackerData.connected && !trackerData.desktopMode) {
+      return false;
+    }
+    return true;
+  }
 
   function resizeCanvas() {
     const dpr = window.devicePixelRatio || 1;
@@ -64,7 +76,7 @@
   function applyState() {
     snowEngine.setConfig({
       intensity: state.snowIntensity,
-      paused: state.paused,
+      paused: state.paused || !isOverlayActive(),
       windowSnowEnabled: state.windowSnowEnabled
     });
     updateDebugHud();
@@ -75,25 +87,37 @@
     if (!state.showTrackerPreview) return;
 
     if (trackerData.connected) {
-      statTracker.textContent = 'BAĞLI (30 Hz)';
-      statTracker.className = 'ok';
+      statTracker.textContent = trackerData.desktopMode ? 'MASAÜSTÜ (AKTİF)' : 'TAM EKRAN (GİZLİ)';
+      statTracker.className = trackerData.desktopMode ? 'ok' : 'warn';
     } else {
       statTracker.textContent = 'BEKLENİYOR';
       statTracker.className = 'warn';
     }
 
     const totalWindows = trackerData.windows.length;
-    const totalSegments = trackerData.windows.reduce((sum, w) => sum + w.segments.length, 0);
-    statWinCount.textContent = `${totalWindows} / ${totalSegments}`;
+    const totalIcons = (trackerData.icons || []).length;
+    statWinCount.textContent = `${totalWindows} pencere • ${totalIcons} simge`;
 
     const s = snowEngine.getStats();
     statSnow.textContent = `${s.flakeCount} tane • ${s.wind}px/s`;
   }
 
   function drawTrackerDebugOverlay() {
-    if (!state.showTrackerPreview || !trackerData.windows.length) return;
+    if (!state.showTrackerPreview) return;
     ctx.save();
-    for (const win of trackerData.windows) {
+
+    // Masaüstü simge üst çizgileri (yeşil-buz)
+    for (const icon of (trackerData.icons || [])) {
+      ctx.strokeStyle = 'rgba(110, 231, 183, 0.85)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(icon.x, icon.y);
+      ctx.lineTo(icon.x + icon.w, icon.y);
+      ctx.stroke();
+    }
+
+    // Pencere üst çizgileri (mavi)
+    for (const win of (trackerData.windows || [])) {
       ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
       ctx.lineWidth = 1;
       ctx.strokeRect(win.x + 0.5, win.y + 0.5, win.w - 1, win.h - 1);
@@ -114,12 +138,19 @@
     const dt = (now - lastFrameTime) / 1000;
     lastFrameTime = now;
 
+    if (!isOverlayActive()) {
+      ctx.clearRect(0, 0, viewport.width, viewport.height);
+      requestAnimationFrame(render);
+      return;
+    }
+
     snowEngine.update(dt);
 
     ctx.clearRect(0, 0, viewport.width, viewport.height);
 
-    // Katmanlı çizim sırası: arka kar -> pencere üstü kar -> orta kar -> ön bokeh kar -> debug
+    // Çizim sırası: arka kar -> masaüstü simge karı -> pencere üstü kar -> orta kar -> ön bokeh kar -> debug
     snowEngine.drawBackgroundSnow(ctx);
+    snowEngine.drawDesktopIconSnowCaps(ctx);
     snowEngine.drawWindowSnowCaps(ctx);
     snowEngine.drawMidgroundSnow(ctx);
     snowEngine.drawForegroundSnow(ctx);
@@ -148,7 +179,7 @@
 
       state = { ...state, ...initial.state };
       trackerData = initialWindows || trackerData;
-      snowEngine.updateWindows(trackerData.windows, performance.now());
+      snowEngine.updateSceneTargets(trackerData.windows, trackerData.icons, performance.now());
       applyState();
 
       window.winterAPI.onStateChange((nextState) => {
@@ -162,15 +193,15 @@
 
       window.winterAPI.onWindowsUpdate((payload) => {
         trackerData = payload;
-        snowEngine.updateWindows(trackerData.windows, performance.now());
-        if (state.showTrackerPreview) updateDebugHud();
+        snowEngine.updateSceneTargets(trackerData.windows, trackerData.icons, performance.now());
+        applyState();
       });
 
       window.winterAPI.onAction((action) => {
         if (!action) return;
         if (action.type === 'clear-window-snow') {
-          snowEngine.clearWindowSnow(true);
-          showToast('❄ Pencere üzerindeki karlar temizlendi!');
+          snowEngine.clearAccumulatedSnow(true);
+          showToast('❄ Pencere ve masaüstü simgelerindeki karlar temizlendi!');
         } else if (action.type === 'test-celebration') {
           showToast('🎆 Havai fişek ve 2027 kutlama şovu Faz 5’te aktif edilecek!');
         }
