@@ -17,12 +17,14 @@ let tray = null;
 let trackerProc = null;
 let isQuitting = false;
 let lastAppliedVisibility = null;
+let isOverlayInteractive = false;
 
 const appState = {
   visible: true,
   paused: false,
-  snowIntensity: 'normal', // 'light' | 'normal' | 'blizzard'
+  snowIntensity: 'blizzard', // Varsayılan: Tipi ('light' | 'normal' | 'blizzard')
   windowSnowEnabled: true,
+  snowdriftEnabled: true,
   desktopOnlyMode: true, // Tam ekran/büyütülmüş pencerede gizlen, masaüstünde (Win+D) çalış
   countdownVisible: true,
   soundEnabled: true,
@@ -36,6 +38,7 @@ let latestWindowsPayload = {
   windows: [],
   icons: [],
   iconDrag: null,
+  cursor: null,
   timestamp: 0
 };
 
@@ -73,6 +76,8 @@ function syncOverlayVisibility(forceReassert = false) {
     overlayWindow.showInactive();
     overlayWindow.setAlwaysOnTop(true, 'screen-saver');
   } else {
+    isOverlayInteractive = false;
+    overlayWindow.setIgnoreMouseEvents(true, { forward: true });
     overlayWindow.hide();
   }
 }
@@ -140,7 +145,15 @@ function mapPhysicalFrameToOverlay(rawFrame) {
       }
     : null;
 
-  return { windows, icons, iconDrag };
+  const cursor = rawFrame.cursor
+    ? {
+        x: (rawFrame.cursor.x - physWork.x) * scaleX,
+        y: (rawFrame.cursor.y - physWork.y) * scaleY,
+        down: Boolean(rawFrame.cursor.down)
+      }
+    : null;
+
+  return { windows, icons, iconDrag, cursor };
 }
 
 function startWindowTracker() {
@@ -164,7 +177,7 @@ function startWindowTracker() {
     [
       '--ignore-pid', String(process.pid),
       '--parent-pid', String(process.pid),
-      '--interval', '33'
+      '--interval', '20'
     ],
     {
       windowsHide: true,
@@ -195,6 +208,7 @@ function startWindowTracker() {
           windows: mapped.windows,
           icons: mapped.icons,
           iconDrag: mapped.iconDrag,
+          cursor: mapped.cursor,
           timestamp: Date.now()
         };
 
@@ -268,7 +282,7 @@ function createOverlayWindow() {
     maximizable: false,
     fullscreenable: false,
     skipTaskbar: true,
-    focusable: false,
+    focusable: true,
     alwaysOnTop: true,
     show: false,
     webPreferences: {
@@ -306,7 +320,7 @@ function createOverlayWindow() {
 function buildTrayMenu() {
   return Menu.buildFromTemplate([
     {
-      label: '❄ 2027 Kış Masaüstü (Faz 3)',
+      label: '❄ 2027 Kış Masaüstü (Faz 4)',
       enabled: false
     },
     { type: 'separator' },
@@ -381,6 +395,15 @@ function buildTrayMenu() {
       }
     },
     {
+      label: 'Alt Kar Birikintisi ve Kardan Adamlar',
+      type: 'checkbox',
+      checked: appState.snowdriftEnabled,
+      click: (item) => {
+        appState.snowdriftEnabled = item.checked;
+        broadcastState();
+      }
+    },
+    {
       label: '2027 Geri Sayım Sayacı',
       type: 'checkbox',
       checked: appState.countdownVisible,
@@ -403,6 +426,14 @@ function buildTrayMenu() {
       click: () => {
         if (overlayWindow && !overlayWindow.isDestroyed()) {
           overlayWindow.webContents.send('app:action', { type: 'clear-window-snow' });
+        }
+      }
+    },
+    {
+      label: 'Kardan Adamları Başlangıç Konumuna Al',
+      click: () => {
+        if (overlayWindow && !overlayWindow.isDestroyed()) {
+          overlayWindow.webContents.send('app:action', { type: 'reset-snowmen' });
         }
       }
     },
@@ -455,6 +486,19 @@ ipcMain.handle('state:get', () => ({
 }));
 
 ipcMain.handle('windows:get', () => latestWindowsPayload);
+
+// Fare kardan adam, kar topu veya alt kar birikintisinin üstündeyken etkileşimi aç; diğer yerlerde tıklama geçir
+ipcMain.on('overlay:set-interactive', (_event, interactive) => {
+  if (!overlayWindow || overlayWindow.isDestroyed()) return;
+  const next = Boolean(interactive) && shouldOverlayBeShown();
+  if (next === isOverlayInteractive) return;
+  isOverlayInteractive = next;
+  if (next) {
+    overlayWindow.setIgnoreMouseEvents(false);
+  } else {
+    overlayWindow.setIgnoreMouseEvents(true, { forward: true });
+  }
+});
 
 app.whenReady().then(() => {
   createOverlayWindow();
