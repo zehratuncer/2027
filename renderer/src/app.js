@@ -565,6 +565,10 @@
             showToast('🎯 Mini kartopu savaşı başladı!');
           } else if (result === 'fight-need-two') {
             showToast('⛄ Kartopu savaşı için en az 2 kardan adam gerekiyor!');
+          } else if (result === 'hat-tip') {
+            showToast('🎩 Kardan adam şapkasını kaldırıp selam verdi!');
+          } else if (result === 'hat-wind') {
+            showToast('💨 Rüzgâr şapkayı havalandırdı!');
           } else if (result === 'walk-off') {
             showToast('🛑 Bu kardan adam yerinde sabit kalacak.');
           } else if (result === 'walk-on') {
