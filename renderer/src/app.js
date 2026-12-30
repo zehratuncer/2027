@@ -555,6 +555,10 @@
             showToast('💃 Kar dansı başladı!');
           } else if (result === 'walk-now') {
             showToast('🚶 Kardan adam paytak paytak yürüyüşe çıktı!');
+          } else if (result === 'greet-now') {
+            showToast('👋 Kardan adamlar selamlaşıyor!');
+          } else if (result === 'walk-to-greet') {
+            showToast('🚶 Kardan adam arkadaşına selam vermeye gidiyor!');
           } else if (result === 'walk-off') {
             showToast('🛑 Bu kardan adam yerinde sabit kalacak.');
           } else if (result === 'walk-on') {

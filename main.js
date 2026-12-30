@@ -847,6 +847,10 @@ ipcMain.on('snowman:context-menu', (_event, info) => {
           click: () => sendSnowmanAction('walk-now')
         },
         {
+          label: '👋 Arkadaşıyla Selamlaş!',
+          click: () => sendSnowmanAction('greet-nearest')
+        },
+        {
           label: '🚶 Bu Kardan Adam Gezinebilsin',
           type: 'checkbox',
           checked: info.canWalk !== false,

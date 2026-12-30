@@ -102,10 +102,13 @@
         walkSpeed: 34 + Math.random() * 14,
         walkPhase: Math.random() * Math.PI * 2,
         walkStepAcc: 0,
-        nextWalkTimer: 4.5 + Math.random() * 7.5,
+        nextWalkTimer: 3.0 + Math.random() * 5.0,
         greetTimer: 0,
+        greetDuration: 2.4,
         greetDir: 0,
         greetCooldown: 0,
+        greetText: '',
+        greetDelay: 0,
         hopAnim: 0,      // 1 -> 0 mutlu zıplama
         shiverAnim: 0,   // 1 -> 0 üşüme titremesi
         wobbleAnim: 0,   // 1 -> 0 kartopu çarpma tepkisi
@@ -128,11 +131,26 @@
       }
     }
 
-    _pickWalkTargetX(sm) {
-      // Sol masaüstü simge sütunlarına taşmadan kar birikintisi üzerinde gezinme hedefi seç
+    _pickWalkTargetX(sm, preferBuddy = false) {
       const minX = Math.max(120, this.width * 0.14);
       const maxX = Math.min(this.width - 70, this.width * 0.92);
-      const dist = 90 + Math.random() * 190;
+
+      // %45 ihtimalle (veya istendiğinde) bir kardan adam arkadaşını ziyarete yürüsün!
+      const buddies = this.snowmen.filter((o) => o !== sm && o.grounded && (!this.dragState || this.dragState.item !== o));
+      if (buddies.length > 0 && (preferBuddy || Math.random() < 0.45)) {
+        // En yakın (ama zaten çok bitişik olmayan) arkadaşı seç
+        let chosen = buddies[Math.floor(Math.random() * buddies.length)];
+        if (preferBuddy) {
+          chosen = buddies.reduce((best, cur) => (
+            Math.abs(cur.x - sm.x) < Math.abs(best.x - sm.x) ? cur : best
+          ), buddies[0]);
+        }
+        const side = sm.x <= chosen.x ? -1 : 1;
+        const stopX = chosen.x + side * 148;
+        return Math.max(minX, Math.min(maxX, stopX));
+      }
+
+      const dist = 110 + Math.random() * 240;
       let dir = Math.random() < 0.5 ? -1 : 1;
       if (sm.x - minX < 110) dir = 1;
       else if (maxX - sm.x < 110) dir = -1;
@@ -140,28 +158,42 @@
     }
 
     _triggerGreetingPair(smA, smB) {
+      const greetPairs = [
+        ['👋 Selam!', '👋 Merhaba!'],
+        ['👋 Hey dostum!', '⛄ Selam!'],
+        ['❄ Merhaba!', '✨ Hoş geldin!'],
+        ['👋 Naber?', '😄 Çok iyiyim!']
+      ];
+      const [textA, textB] = greetPairs[Math.floor(Math.random() * greetPairs.length)];
       const dirA = smB.x >= smA.x ? 1 : -1;
+
       smA.walkState = 'greeting';
       smA.walkTargetX = null;
-      smA.greetTimer = 1.75;
+      smA.greetDuration = 2.5;
+      smA.greetTimer = 2.5;
       smA.greetDir = dirA;
-      smA.greetCooldown = 18;
-      smA.hopAnim = Math.max(smA.hopAnim, 0.72);
+      smA.greetCooldown = 8;
+      smA.greetText = textA;
+      smA.greetDelay = 0;
+      smA.hopAnim = Math.max(smA.hopAnim, 0.85);
       smA.blinkProgress = 1.0;
 
       smB.walkState = 'greeting';
       smB.walkTargetX = null;
-      smB.greetTimer = 1.75;
+      smB.greetDuration = 2.5;
+      smB.greetTimer = 2.5;
       smB.greetDir = -dirA;
-      smB.greetCooldown = 18;
-      smB.hopAnim = Math.max(smB.hopAnim, 0.72);
+      smB.greetCooldown = 8;
+      smB.greetText = textB;
+      smB.greetDelay = 0.25;
+      smB.hopAnim = Math.max(smB.hopAnim, 0.85);
       smB.blinkProgress = 1.0;
 
       const boxA = this._getSnowmanBox(smA);
       const boxB = this._getSnowmanBox(smB);
       const midX = (boxA.anchorX + boxB.anchorX) * 0.5;
       const midY = Math.min(boxA.anchorY - boxA.h * 0.65, boxB.anchorY - boxB.h * 0.65);
-      this._spawnMagicBurst(midX, midY, 18);
+      this._spawnMagicBurst(midX, midY, 26);
     }
 
     setPartyDanceMode(active) {
@@ -230,9 +262,30 @@
         sm.canWalk = true;
         sm.dancing = false;
         sm.walkState = 'walking';
-        sm.walkTargetX = this._pickWalkTargetX(sm);
+        sm.walkTargetX = this._pickWalkTargetX(sm, false);
         sm.nextWalkTimer = 0;
         return 'walk-now';
+      }
+
+      if (cmd === 'greet-nearest') {
+        const others = this.snowmen.filter((o) => o !== sm);
+        if (others.length === 0) return null;
+        const nearest = others.reduce((best, cur) => (
+          Math.abs(cur.x - sm.x) < Math.abs(best.x - sm.x) ? cur : best
+        ), others[0]);
+        sm.greetCooldown = 0;
+        nearest.greetCooldown = 0;
+        if (Math.abs(nearest.x - sm.x) <= 230) {
+          this._triggerGreetingPair(sm, nearest);
+          return 'greet-now';
+        }
+        // Uzaktaysa hemen arkadaşına doğru paytak yürüyüp selamlaşsın!
+        sm.grounded = true;
+        sm.canWalk = true;
+        sm.dancing = false;
+        sm.walkState = 'walking';
+        sm.walkTargetX = this._pickWalkTargetX(sm, true);
+        return 'walk-to-greet';
       }
 
       if (cmd === 'toggle-walk') {
@@ -716,18 +769,21 @@
         if (Math.abs(sm.y - groundAnchor) <= 46 || sm.y >= groundAnchor - 10) {
           sm.grounded = true;
           sm.y = groundAnchor;
-          // Bir kardan adamı diğerinin yanına bırakırsanız hemen birbirlerine selam versinler!
-          for (const other of this.snowmen) {
-            if (other === sm || !other.grounded) continue;
-            if (Math.abs(other.x - sm.x) <= 155 && sm.greetCooldown <= 0 && other.greetCooldown <= 0) {
-              this._triggerGreetingPair(sm, other);
-              break;
-            }
-          }
         } else {
           sm.grounded = false;
           sm.walkState = 'idle';
           sm.walkTargetX = null;
+        }
+        // Bir kardan adamı başka bir kardan adamın yakınına bıraktıysanız hemen selamlaşsınlar!
+        for (const other of this.snowmen) {
+          if (other === sm) continue;
+          const dist = Math.hypot(other.x - sm.x, other.y - sm.y);
+          if (dist <= 240) {
+            sm.greetCooldown = 0;
+            other.greetCooldown = 0;
+            this._triggerGreetingPair(sm, other);
+            break;
+          }
         }
         this._notifyLayoutChange();
       } else if (ds.type === 'snowball') {
@@ -919,7 +975,7 @@
         const isHeldNow = this.dragState && this.dragState.item === sm;
         const busyDancing = sm.dancing || this.partyDanceAll;
 
-        if (isHeldNow || !sm.grounded || busyDancing) {
+        if (isHeldNow || busyDancing) {
           if (sm.walkState === 'walking') {
             sm.walkState = 'idle';
             sm.walkTargetX = null;
@@ -929,7 +985,13 @@
           if (sm.greetTimer <= 0) {
             sm.walkState = 'idle';
             sm.greetDir = 0;
-            sm.nextWalkTimer = 6 + Math.random() * 10;
+            sm.greetText = '';
+            sm.nextWalkTimer = 5 + Math.random() * 8;
+          }
+        } else if (!sm.grounded) {
+          if (sm.walkState === 'walking') {
+            sm.walkState = 'idle';
+            sm.walkTargetX = null;
           }
         } else if (this.walkEnabled && sm.canWalk) {
           if (sm.walkState === 'walking' && sm.walkTargetX !== null) {
@@ -940,14 +1002,21 @@
               sm.x = sm.walkTargetX;
               sm.walkState = 'idle';
               sm.walkTargetX = null;
-              sm.nextWalkTimer = 7 + Math.random() * 11;
+              sm.nextWalkTimer = 6 + Math.random() * 9;
+              // Hedefe ulaştığında yanında arkadaşı varsa hemen selamlaş!
+              for (const other of this.snowmen) {
+                if (other === sm || !other.grounded) continue;
+                if (Math.abs(other.x - sm.x) <= 200 && sm.greetCooldown <= 0 && other.greetCooldown <= 0 && other.walkState !== 'greeting') {
+                  this._triggerGreetingPair(sm, other);
+                  break;
+                }
+              }
             } else {
               const dir = Math.sign(diffX);
               sm.x += dir * stepDist;
               sm.walkPhase += clampedDt * 7.8;
               sm.walkStepAcc += stepDist;
 
-              // Her küçük paytak adımda ayaklarının altından hafif kar tozu çıksın
               if (sm.walkStepAcc >= 16) {
                 sm.walkStepAcc = 0;
                 const footY = this._groundedAnchorY(sm.x) - 4;
@@ -960,12 +1029,11 @@
                 if (this.dragState && this.dragState.item === other) continue;
                 const distToOther = Math.abs(other.x - sm.x);
                 const movingTowardOther = Math.sign(other.x - sm.x) === dir;
-                if (movingTowardOther && distToOther <= 128 && distToOther >= 72) {
+                if (movingTowardOther && distToOther <= 190 && distToOther >= 85) {
                   if (sm.greetCooldown <= 0 && other.greetCooldown <= 0 && other.walkState !== 'greeting') {
                     this._triggerGreetingPair(sm, other);
                   } else {
-                    // Yakın zamanda selamlaştılarsa üst üste binmeden yön değiştir
-                    sm.walkTargetX = this._pickWalkTargetX(sm);
+                    sm.walkTargetX = this._pickWalkTargetX(sm, false);
                   }
                   break;
                 }
@@ -975,7 +1043,7 @@
             sm.nextWalkTimer -= clampedDt;
             if (sm.nextWalkTimer <= 0) {
               sm.walkState = 'walking';
-              sm.walkTargetX = this._pickWalkTargetX(sm);
+              sm.walkTargetX = this._pickWalkTargetX(sm, false);
               sm.walkStepAcc = 0;
             }
           }
@@ -1209,8 +1277,11 @@
           waddleBobY = -Math.abs(Math.sin(sm.walkPhase)) * 7.5;
           waddleSquash = 1 + Math.cos(sm.walkPhase * 2) * 0.03;
         } else if (sm.walkState === 'greeting' && !isHeld) {
-          const gProg = 1 - Math.max(0, sm.greetTimer) / 1.75;
-          waddleTilt = sm.greetDir * Math.sin(gProg * Math.PI) * 0.13;
+          const dur = sm.greetDuration || 2.5;
+          const gProg = 1 - Math.max(0, sm.greetTimer) / dur;
+          // İki kez neşeli selam eğilmesi + hafif sevinç sekmesi!
+          waddleTilt = sm.greetDir * Math.abs(Math.sin(gProg * Math.PI * 2)) * 0.19;
+          waddleBobY = -Math.abs(Math.sin(gProg * Math.PI * 3)) * 10;
         }
 
         // Üşüme titremesi
@@ -1291,7 +1362,69 @@
         }
 
         ctx.restore();
+
+        // Selamlaşma sırasında kardan adamın hemen üzerinde beliren şık buzlu selam balonu
+        if (sm.walkState === 'greeting' && sm.greetText) {
+          const dur = sm.greetDuration || 2.5;
+          const elapsed = dur - sm.greetTimer;
+          if (elapsed >= (sm.greetDelay || 0)) {
+            const fadeIn = Math.min(1, (elapsed - (sm.greetDelay || 0)) / 0.22);
+            const fadeOut = Math.min(1, sm.greetTimer / 0.35);
+            const alpha = Math.max(0, Math.min(fadeIn, fadeOut));
+            const floatY = Math.sin(elapsed * 4) * 3;
+            this._drawGreetingPill(ctx, box.anchorX, box.anchorY - box.h - 22 + floatY, sm.greetText, alpha);
+          }
+        }
       }
+    }
+
+    _drawGreetingPill(ctx, cx, cy, text, alpha) {
+      if (alpha <= 0.02) return;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.font = '700 13px "Segoe UI", system-ui, sans-serif';
+      const padX = 12;
+      const textW = ctx.measureText(text).width;
+      const w = textW + padX * 2;
+      const h = 28;
+      const x = Math.max(8, Math.min(this.width - w - 8, cx - w / 2));
+      const y = Math.max(8, cy - h / 2);
+      const r = 12;
+
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.32)';
+      ctx.shadowBlur = 12;
+      ctx.shadowOffsetY = 3;
+
+      ctx.fillStyle = 'rgba(12, 26, 52, 0.84)';
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.65)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      // Küçük konuşma oku
+      const arrowX = Math.max(x + 12, Math.min(x + w - 12, cx));
+      ctx.fillStyle = 'rgba(12, 26, 52, 0.84)';
+      ctx.beginPath();
+      ctx.moveTo(arrowX - 5, y + h - 0.5);
+      ctx.lineTo(arrowX + 5, y + h - 0.5);
+      ctx.lineTo(arrowX, y + h + 6);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#f0f9ff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, x + w / 2, y + h / 2 + 0.5);
+      ctx.restore();
     }
 
     _drawSnowballs(ctx) {
