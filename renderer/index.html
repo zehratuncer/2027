@@ -10,10 +10,53 @@
 <body>
   <canvas id="overlay-canvas"></canvas>
 
+  <!-- Ekranın tam ortasında 2027 Yılbaşı Geri Sayım Sayacı -->
+  <div id="countdown-widget" class="countdown-widget" aria-hidden="true">
+    <div class="cd-label">❄ 2027 YILBAŞINA KALAN ❄</div>
+    <div class="cd-grid">
+      <div id="cd-days-box" class="cd-unit">
+        <span id="cd-days" class="cd-num">00</span>
+        <span class="cd-cap">GÜN</span>
+      </div>
+      <span id="cd-days-sep" class="cd-sep">:</span>
+      <div class="cd-unit">
+        <span id="cd-hours" class="cd-num">00</span>
+        <span class="cd-cap">SAAT</span>
+      </div>
+      <span class="cd-sep">:</span>
+      <div class="cd-unit">
+        <span id="cd-mins" class="cd-num">00</span>
+        <span class="cd-cap">DAKİKA</span>
+      </div>
+      <span class="cd-sep">:</span>
+      <div class="cd-unit cd-unit-sec">
+        <span id="cd-secs" class="cd-num">00</span>
+        <span class="cd-cap">SANİYE</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Son 10 Saniye Geri Sayım Modu -->
+  <div id="final10-overlay" class="final10-overlay hidden" aria-hidden="true">
+    <div class="final10-label">2027'YE SON SANİYELER</div>
+    <div id="final10-number" class="final10-number">10</div>
+  </div>
+
+  <!-- 1 Ocak 2027 Gece Yarısı Büyük Işıklı Yanıp Sönen "2027" Gösterisi -->
+  <div id="celebration-2027" class="celebration-2027 hidden" aria-hidden="true">
+    <div class="year-digits">
+      <span class="digit d1">2</span>
+      <span class="digit d2">0</span>
+      <span class="digit d3">2</span>
+      <span class="digit d4">7</span>
+    </div>
+    <div class="year-subtitle">✨ MUTLU YILLAR! ✨</div>
+  </div>
+
   <!-- Debug bilgi rozeti (yalnızca sistem tepsisinden Debug açıldığında sol üstte görünür) -->
   <div id="debug-hud" class="debug-hud hidden" aria-hidden="true">
     <div class="debug-row"><span>Servis</span><strong id="stat-tracker" class="ok">Bağlanıyor...</strong></div>
-    <div class="debug-row"><span>Pencere / Kenar</span><strong id="stat-win-count">0 / 0</strong></div>
+    <div class="debug-row"><span>Pencere / Simge</span><strong id="stat-win-count">0 / 0</strong></div>
     <div class="debug-row"><span>Kar / Rüzgâr</span><strong id="stat-snow">0 • 0</strong></div>
     <div class="debug-row"><span>FPS</span><strong id="stat-fps">60</strong></div>
   </div>
@@ -21,6 +64,9 @@
   <!-- Geçici bildirim (toast) -->
   <div id="toast-banner" class="toast-banner hidden" aria-hidden="true"></div>
 
+  <script src="./src/audio.js"></script>
+  <script src="./src/fireworks.js"></script>
+  <script src="./src/countdown.js"></script>
   <script src="./src/snowEngine.js"></script>
   <script src="./src/snowdriftAndMen.js"></script>
   <script src="./src/app.js"></script>

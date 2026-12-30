@@ -9,8 +9,9 @@ if (!gotTheLock) {
   app.quit();
 }
 
-// Şeffaf pencere uyumluluğu ve GPU hızlandırma
+// Şeffaf pencere uyumluluğu, GPU hızlandırma ve gece yarısı otomatik ses izni
 app.commandLine.appendSwitch('enable-transparent-visuals');
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 let overlayWindow = null;
 let tray = null;
@@ -18,6 +19,7 @@ let trackerProc = null;
 let isQuitting = false;
 let lastAppliedVisibility = null;
 let isOverlayInteractive = false;
+let celebrationForceShow = false;
 
 const appState = {
   visible: true,
@@ -53,6 +55,7 @@ function getPrimaryMetrics() {
 
 function shouldOverlayBeShown() {
   if (!appState.visible) return false;
+  if (celebrationForceShow) return true;
   if (appState.desktopOnlyMode && latestWindowsPayload.connected && !latestWindowsPayload.desktopMode) {
     return false;
   }
@@ -320,7 +323,7 @@ function createOverlayWindow() {
 function buildTrayMenu() {
   return Menu.buildFromTemplate([
     {
-      label: '❄ 2027 Kış Masaüstü (Faz 4)',
+      label: '❄ 2027 Kış Masaüstü (Faz 5)',
       enabled: false
     },
     { type: 'separator' },
@@ -448,11 +451,33 @@ function buildTrayMenu() {
       }
     },
     {
-      label: '2027 Kutlamasını Test Et (Faz 5)',
+      label: '🎆 2027 Kutlamasını Test Et (Havai Fişek)',
       click: () => {
+        celebrationForceShow = true;
+        syncOverlayVisibility(true);
         if (overlayWindow && !overlayWindow.isDestroyed()) {
           overlayWindow.webContents.send('app:action', { type: 'test-celebration' });
         }
+      }
+    },
+    {
+      label: '⏱ Son 10 Saniye + 2027 Testi',
+      click: () => {
+        celebrationForceShow = true;
+        syncOverlayVisibility(true);
+        if (overlayWindow && !overlayWindow.isDestroyed()) {
+          overlayWindow.webContents.send('app:action', { type: 'test-final10' });
+        }
+      }
+    },
+    {
+      label: '⏹ Kutlamayı Durdur',
+      click: () => {
+        celebrationForceShow = false;
+        if (overlayWindow && !overlayWindow.isDestroyed()) {
+          overlayWindow.webContents.send('app:action', { type: 'stop-celebration' });
+        }
+        syncOverlayVisibility(true);
       }
     },
     { type: 'separator' },
@@ -498,6 +523,11 @@ ipcMain.on('overlay:set-interactive', (_event, interactive) => {
   } else {
     overlayWindow.setIgnoreMouseEvents(true, { forward: true });
   }
+});
+
+ipcMain.on('celebration:state', (_event, active) => {
+  celebrationForceShow = Boolean(active);
+  syncOverlayVisibility(true);
 });
 
 app.whenReady().then(() => {

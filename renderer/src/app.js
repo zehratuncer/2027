@@ -41,6 +41,30 @@
   let lastFpsTick = performance.now();
   let lastFrameTime = performance.now();
 
+  const fireworkAudio = new window.FireworkAudio();
+
+  const fireworks = new window.FireworksEngine({
+    width: viewport.width,
+    height: viewport.height,
+    audio: fireworkAudio
+  });
+
+  const countdown = new window.CountdownController({
+    audio: fireworkAudio,
+    onMidnightReached: () => {
+      fireworks.start();
+      if (window.winterAPI && window.winterAPI.notifyCelebrationState) {
+        window.winterAPI.notifyCelebrationState(true);
+      }
+    },
+    onCelebrationEnded: () => {
+      fireworks.stop();
+      if (window.winterAPI && window.winterAPI.notifyCelebrationState) {
+        window.winterAPI.notifyCelebrationState(false);
+      }
+    }
+  });
+
   const snowdriftAndMen = new window.SnowdriftAndMen({
     width: viewport.width,
     height: viewport.height,
@@ -60,8 +84,13 @@
     }
   });
 
+  function isCelebrationOverrideActive() {
+    return countdown.isCelebrating() || countdown.isInFinal10() || fireworks.isRunning();
+  }
+
   function isOverlayActive() {
     if (!state.visible) return false;
+    if (isCelebrationOverrideActive()) return true;
     if (state.desktopOnlyMode && trackerData.connected && !trackerData.desktopMode) {
       return false;
     }
@@ -94,6 +123,7 @@
 
     snowEngine.resize(width, height);
     snowdriftAndMen.resize(width, height);
+    fireworks.resize(width, height);
   }
 
   function showToast(message) {
@@ -113,6 +143,9 @@
       windowSnowEnabled: state.windowSnowEnabled
     });
     snowdriftAndMen.setEnabled(state.snowdriftEnabled);
+    countdown.setVisible(state.countdownVisible && active);
+    fireworkAudio.setEnabled(state.soundEnabled);
+
     if (!active || !state.snowdriftEnabled) {
       setInteractiveState(false, 'default');
     }
@@ -178,7 +211,6 @@
     }
 
     if (snowdriftAndMen.isDragging()) {
-      // Güvenlik ağı: fare pencere dışındayken bırakıldıysa sürüklemeyi temiz sonlandır
       if (!cursor.down) {
         const res = snowdriftAndMen.handlePointerUp(cursor.x, cursor.y, trackerData.windows || []);
         setInteractiveState(res.interactive, res.cursor);
@@ -191,7 +223,6 @@
       return;
     }
 
-    // Kullanıcı zaten masaüstünde başka bir öğeyi (simge/pencere) sürüklüyorsa araya girme
     if (cursor.down) {
       setInteractiveState(false, 'default');
       return;
@@ -256,6 +287,9 @@
     const dt = (now - lastFrameTime) / 1000;
     lastFrameTime = now;
 
+    // 1 Ocak 2027 saat kontrolü her zaman çalışır (gece yarısı otomatik tetiklenme için)
+    countdown.update(Date.now());
+
     if (!isOverlayActive()) {
       ctx.clearRect(0, 0, viewport.width, viewport.height);
       requestAnimationFrame(render);
@@ -263,23 +297,31 @@
     }
 
     snowEngine.update(dt);
+    fireworks.update(dt);
+
+    // Havai fişek patlamalarının sıcak kırmızı/altın ışığını alt kar örtüsüne ve kardan adamlara yansıt!
+    const flash = fireworks.getAmbientFlash();
+    snowdriftAndMen.setAmbientFlash(flash.r, flash.g, flash.b, flash.intensity);
     snowdriftAndMen.update(dt, trackerData.windows || []);
 
     ctx.clearRect(0, 0, viewport.width, viewport.height);
 
-    // Çizim sırası:
+    // Katmanlı çizim sırası:
     // 1. Uzak arka kar taneleri
-    // 2. Masaüstü simge karı
-    // 3. Alt canlı kar birikintisi, sürüklenebilir kardan adamlar & kartopları
-    // 4. Açık pencere üstü kar
-    // 5. Orta & ön bokeh kar taneleri
-    // 6. Debug (açıksa)
+    // 2. Gece yarısı kırmızı-altın havai fişekleri ve aydınlatmalı duman bulutları
+    // 3. Masaüstü simge karı
+    // 4. Alt canlı kar birikintisi, sürüklenebilir 3B kardan adamlar ve kartopları
+    // 5. Açık pencere üstü kar
+    // 6. Orta & ön bokeh kar taneleri
+    // 7. 2027 yazısı etrafındaki parıltı kıvılcımları + Debug
     snowEngine.drawBackgroundSnow(ctx);
+    fireworks.draw(ctx);
     snowEngine.drawDesktopIconSnowCaps(ctx);
     snowdriftAndMen.draw(ctx);
     snowEngine.drawWindowSnowCaps(ctx);
     snowEngine.drawMidgroundSnow(ctx);
     snowEngine.drawForegroundSnow(ctx);
+    countdown.drawCelebrationSparkles(ctx, viewport.width, viewport.height, now * 0.001);
     drawTrackerDebugOverlay();
 
     frames += 1;
@@ -321,7 +363,6 @@
       window.winterAPI.onWindowsUpdate((payload) => {
         trackerData = payload;
         syncCursorHoverFromTracker(trackerData.cursor);
-        // Kullanıcı şu an bir kardan adam veya kartopu sürüklüyorsa masaüstü simge sürüklemesini tetikleme
         const effectiveIconDrag = (snowdriftAndMen.isDragging() || lastInteractive) ? null : trackerData.iconDrag;
         snowEngine.updateSceneTargets(trackerData.windows, trackerData.icons, effectiveIconDrag, performance.now());
         applyState();
@@ -337,7 +378,16 @@
           snowdriftAndMen.resetSnowmen();
           showToast('⛄ Kardan adamlar başlangıç konumuna alındı!');
         } else if (action.type === 'test-celebration') {
-          showToast('🎆 Havai fişek ve 2027 kutlama şovu Faz 5’te aktif edilecek!');
+          countdown.startTestCelebration(45_000);
+          applyState();
+        } else if (action.type === 'test-final10') {
+          countdown.startTestFinal10();
+          applyState();
+        } else if (action.type === 'stop-celebration') {
+          countdown.stopCelebration();
+          fireworks.clear();
+          applyState();
+          showToast('⏹ Kutlama önizlemesi durduruldu.');
         }
       });
     } else {
@@ -345,6 +395,10 @@
     }
 
     lastFrameTime = performance.now();
+    // Pencere gizliyken bile 1 Ocak 2027 00:00:00 anını kaçırmamak için 250ms saat kontrolü
+    setInterval(() => {
+      countdown.update(Date.now());
+    }, 250);
     requestAnimationFrame(render);
   }
 
