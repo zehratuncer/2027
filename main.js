@@ -24,7 +24,7 @@ const appState = {
   windowSnowEnabled: true,
   countdownVisible: true,
   soundEnabled: true,
-  showTrackerPreview: true
+  showTrackerPreview: false
 };
 
 let latestWindowsPayload = {
@@ -218,7 +218,7 @@ function createOverlayWindow() {
 function buildTrayMenu() {
   return Menu.buildFromTemplate([
     {
-      label: '❄ 2027 Kış Masaüstü (Faz 2)',
+      label: '❄ 2027 Kış Masaüstü (Faz 3)',
       enabled: false
     },
     { type: 'separator' },
@@ -307,9 +307,17 @@ function buildTrayMenu() {
         broadcastState();
       }
     },
+    {
+      label: 'Pencere Karlarını Temizle',
+      click: () => {
+        if (overlayWindow && !overlayWindow.isDestroyed()) {
+          overlayWindow.webContents.send('app:action', { type: 'clear-window-snow' });
+        }
+      }
+    },
     { type: 'separator' },
     {
-      label: 'Faz 2 Pencere Takip Önizlemesi',
+      label: 'Pencere Takip Çizgilerini Göster (Debug)',
       type: 'checkbox',
       checked: appState.showTrackerPreview,
       click: (item) => {
