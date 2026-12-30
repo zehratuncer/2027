@@ -320,6 +320,22 @@ function mapPhysicalFrameToOverlay(rawFrame) {
   return { windows, icons, iconDrag, cursor, taskbar };
 }
 
+function getOverlayHwndDecimal() {
+  if (!overlayWindow || overlayWindow.isDestroyed()) return '0';
+  try {
+    const buf = overlayWindow.getNativeWindowHandle();
+    if (buf.length >= 8) {
+      return buf.readBigUInt64LE(0).toString();
+    }
+    if (buf.length >= 4) {
+      return String(buf.readUInt32LE(0));
+    }
+  } catch {
+    // yoksay
+  }
+  return '0';
+}
+
 function startWindowTracker() {
   if (trackerProc && !trackerProc.killed) return;
 
@@ -341,13 +357,19 @@ function startWindowTracker() {
     return;
   }
 
+  const trackerArgs = [
+    '--ignore-pid', String(process.pid),
+    '--parent-pid', String(process.pid),
+    '--interval', '20'
+  ];
+  const hwndStr = getOverlayHwndDecimal();
+  if (hwndStr !== '0') {
+    trackerArgs.push('--overlay-hwnd', hwndStr);
+  }
+
   trackerProc = spawn(
     exePath,
-    [
-      '--ignore-pid', String(process.pid),
-      '--parent-pid', String(process.pid),
-      '--interval', '20'
-    ],
+    trackerArgs,
     {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe']
@@ -457,7 +479,7 @@ function createOverlayWindow() {
     maximizable: false,
     fullscreenable: false,
     skipTaskbar: true,
-    focusable: false,
+    focusable: true,
     alwaysOnTop: true,
     show: false,
     webPreferences: {

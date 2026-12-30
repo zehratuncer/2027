@@ -14,6 +14,24 @@ internal static class Program
 
     private const uint WS_CHILD = 0x40000000;
     private const uint WS_VISIBLE = 0x10000000;
+    private const uint WS_POPUP = 0x80000000;
+    private const uint WS_CAPTION = 0x00C00000;
+    private const uint WS_THICKFRAME = 0x00040000;
+    private const uint WS_BORDER = 0x00800000;
+    private const uint WS_DLGFRAME = 0x00400000;
+    private const uint WS_SYSMENU = 0x00080000;
+    private const uint WS_NONCLIENT_MASK = WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME | WS_SYSMENU;
+
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOZORDER = 0x0004;
+    private const uint SWP_NOACTIVATE = 0x0010;
+    private const uint SWP_FRAMECHANGED = 0x0020;
+
+    private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    private const int DWMWA_BORDER_COLOR = 34;
+    private const int DWMWCP_DONOTROUND = 1;
+    private const uint DWMWA_COLOR_NONE = 0xFFFFFFFEu;
 
     private const uint WS_EX_TOOLWINDOW = 0x00000080;
     private const uint WS_EX_TRANSPARENT = 0x00000020;
@@ -111,6 +129,18 @@ internal static class Program
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
     private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongW")]
+    private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref uint pvAttribute, int cbAttribute);
 
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
@@ -251,6 +281,7 @@ internal static class Program
 
         uint ignorePid = 0;
         int parentPid = 0;
+        IntPtr overlayHwnd = IntPtr.Zero;
         int intervalMs = 33; // ~30 Hz
         bool singleShot = false;
         bool dumpDiag = false;
@@ -265,6 +296,11 @@ internal static class Program
             else if (args[i] == "--parent-pid" && i + 1 < args.Length && int.TryParse(args[i + 1], out var pp))
             {
                 parentPid = pp;
+                i++;
+            }
+            else if (args[i] == "--overlay-hwnd" && i + 1 < args.Length && long.TryParse(args[i + 1], out var oh))
+            {
+                overlayHwnd = new IntPtr(oh);
                 i++;
             }
             else if (args[i] == "--interval" && i + 1 < args.Length && int.TryParse(args[i + 1], out var iv))
@@ -286,6 +322,7 @@ internal static class Program
         uint selfPid = (uint)Environment.ProcessId;
         string? lastPayload = null;
         var heartbeat = Stopwatch.StartNew();
+        long lastStyleCheckMs = -10000;
 
         var jsonOptions = new JsonSerializerOptions
         {
@@ -297,6 +334,13 @@ internal static class Program
             if (parentPid > 0 && !IsProcessAlive(parentPid))
             {
                 break;
+            }
+
+            // Windows 11'de şeffaf Electron penceresinin odak kaybında beyaz başlık şeridi çizmesini kalıcı önle
+            if (overlayHwnd != IntPtr.Zero && Uptime.ElapsedMilliseconds - lastStyleCheckMs >= 400)
+            {
+                StripOverlayNonClientChrome(overlayHwnd);
+                lastStyleCheckMs = Uptime.ElapsedMilliseconds;
             }
 
             var frame = CaptureFrame(ignorePid, selfPid, dumpDiag);
@@ -316,6 +360,35 @@ internal static class Program
             }
 
             Thread.Sleep(intervalMs);
+        }
+    }
+
+    private static void StripOverlayNonClientChrome(IntPtr hwnd)
+    {
+        try
+        {
+            uint style = unchecked((uint)GetWindowLong(hwnd, GWL_STYLE));
+            if (style == 0) return;
+            uint cleaned = (style & ~WS_NONCLIENT_MASK) | WS_POPUP;
+            if (cleaned != style)
+            {
+                SetWindowLong(hwnd, GWL_STYLE, unchecked((int)cleaned));
+                SetWindowPos(
+                    hwnd,
+                    IntPtr.Zero,
+                    0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED
+                );
+            }
+
+            int corner = DWMWCP_DONOTROUND;
+            DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
+            uint noBorder = DWMWA_COLOR_NONE;
+            DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref noBorder, sizeof(uint));
+        }
+        catch
+        {
+            // Pencere kapandıysa sessizce geç
         }
     }
 
