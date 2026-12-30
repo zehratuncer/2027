@@ -259,6 +259,12 @@
       return;
     }
 
+    // Fare açık bir uygulamanın (Dosya Gezgini, tarayıcı, Başlat menüsü vb.) üzerindeyse arkadaki saat/kardan adamları etkileme!
+    if (!isAnyOverlayDragging() && cursor.overDesktop === false) {
+      setInteractiveState(false, 'default');
+      return;
+    }
+
     // Fare gizli görev çubuğu tetikleme şeridindeyse veya görev çubuğu açıldıysa overlay'i hemen pasif yap
     if (!isAnyOverlayDragging() && isPointInTaskbar(cursor.x, cursor.y)) {
       setInteractiveState(false, 'default');

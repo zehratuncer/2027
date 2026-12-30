@@ -35,9 +35,14 @@ internal static class Program
     private const int DWMWCP_DONOTROUND = 1;
     private const uint DWMWA_COLOR_NONE = 0xFFFFFFFEu;
 
+    private const uint WS_EX_TOPMOST = 0x00000008;
     private const uint WS_EX_TOOLWINDOW = 0x00000080;
     private const uint WS_EX_TRANSPARENT = 0x00000020;
     private const uint WS_EX_LAYERED = 0x00080000;
+
+    private const uint GW_HWNDPREV = 3;
+    private const uint GA_ROOT = 2;
+    private static readonly IntPtr HWND_NOTOPMOST = new(-2);
 
     private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
     private const int DWMWA_CLOAKED = 14;
@@ -139,6 +144,15 @@ internal static class Program
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(POINT point);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
+
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
 
@@ -230,7 +244,8 @@ internal static class Program
         [property: JsonPropertyName("x")] int X,
         [property: JsonPropertyName("y")] int Y,
         [property: JsonPropertyName("down")] bool Down,
-        [property: JsonPropertyName("rightDown")] bool RightDown
+        [property: JsonPropertyName("rightDown")] bool RightDown,
+        [property: JsonPropertyName("overDesktop")] bool OverDesktop
     );
 
     private sealed record WorkAreaDto(
@@ -347,7 +362,7 @@ internal static class Program
                 lastStyleCheckMs = Uptime.ElapsedMilliseconds;
             }
 
-            var frame = CaptureFrame(ignorePid, selfPid, dumpDiag);
+            var frame = CaptureFrame(ignorePid, selfPid, overlayHwnd, dumpDiag);
             string payload = JsonSerializer.Serialize(frame, jsonOptions);
 
             if (payload != lastPayload || heartbeat.ElapsedMilliseconds >= 1000 || singleShot)
@@ -555,10 +570,76 @@ internal static class Program
         return false;
     }
 
-    private static FrameDto CaptureFrame(uint ignorePid, uint selfPid, bool dumpDiag = false)
+    private static void EnsureOverlayBehindApps(IntPtr overlayHwnd, IntPtr desktopHost)
+    {
+        if (overlayHwnd == IntPtr.Zero || desktopHost == IntPtr.Zero) return;
+
+        try
+        {
+            // 2027 gece yarısı kutlaması için kasıtlı olarak en öne (TOPMOST) alındıysa dokunma
+            uint overlayEx = unchecked((uint)GetWindowLong(overlayHwnd, GWL_EXSTYLE));
+            if ((overlayEx & WS_EX_TOPMOST) != 0) return;
+
+            // Zaten masaüstünün (Progman/WorkerW) hemen üstündeyse (tüm açık uygulamaların arkasındaysa) hiçbir şey yapma
+            IntPtr directPrev = GetWindow(desktopHost, GW_HWNDPREV);
+            if (directPrev == overlayHwnd) return;
+
+            // Masaüstünün üzerindeki en alt (normal, topmost olmayan) uygulama penceresini bul
+            IntPtr targetAbove = IntPtr.Zero;
+            IntPtr cur = directPrev;
+            int guard = 0;
+            while (cur != IntPtr.Zero && guard++ < 128)
+            {
+                if (cur != overlayHwnd)
+                {
+                    uint ex = unchecked((uint)GetWindowLong(cur, GWL_EXSTYLE));
+                    if ((ex & WS_EX_TOPMOST) == 0)
+                    {
+                        targetAbove = cur;
+                        break;
+                    }
+                }
+                cur = GetWindow(cur, GW_HWNDPREV);
+            }
+
+            // Açık normal uygulama varsa hemen onun altına (tüm açık uygulamaların arkasına, masaüstünün üstüne) yerleştir.
+            // Hiç normal uygulama yoksa (ör. Win+D Masaüstünü Göster) masaüstünün hemen üstüne (HWND_NOTOPMOST) yerleştir.
+            IntPtr insertAfter = targetAbove != IntPtr.Zero ? targetAbove : HWND_NOTOPMOST;
+            SetWindowPos(
+                overlayHwnd,
+                insertAfter,
+                0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+            );
+        }
+        catch
+        {
+            // Pencere kapandıysa sessizce geç
+        }
+    }
+
+    private static bool IsCursorOverDesktopOrOverlay(POINT cursor, IntPtr overlayHwnd, IntPtr desktopHost)
+    {
+        IntPtr hit = WindowFromPoint(cursor);
+        if (hit == IntPtr.Zero) return true;
+        IntPtr root = GetAncestor(hit, GA_ROOT);
+        if (root == IntPtr.Zero) root = hit;
+
+        if (overlayHwnd != IntPtr.Zero && root == overlayHwnd) return true;
+        if (desktopHost != IntPtr.Zero && root == desktopHost) return true;
+
+        var sb = new StringBuilder(64);
+        GetClassName(root, sb, sb.Capacity);
+        string cls = sb.ToString();
+        return string.Equals(cls, "Progman", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(cls, "WorkerW", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static FrameDto CaptureFrame(uint ignorePid, uint selfPid, IntPtr overlayHwnd, bool dumpDiag = false)
     {
         var work = GetPrimaryWorkArea();
         var (desktopHost, listView) = FindDesktopHandles();
+        EnsureOverlayBehindApps(overlayHwnd, desktopHost);
         var occluders = new List<RECT>(32);
         var windows = new List<WindowDto>(24);
         var classBuf = new StringBuilder(128);
@@ -742,7 +823,8 @@ internal static class Program
             bool hasCursor = GetCursorPos(out POINT cursor);
             if (hasCursor)
             {
-                cursorDto = new CursorDto(cursor.X, cursor.Y, leftDown, rightDown);
+                bool overDesktop = IsCursorOverDesktopOrOverlay(cursor, overlayHwnd, desktopHost);
+                cursorDto = new CursorDto(cursor.X, cursor.Y, leftDown, rightDown, overDesktop);
             }
 
             bool shouldRefreshIcons =
