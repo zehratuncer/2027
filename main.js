@@ -444,9 +444,12 @@ function createOverlayWindow() {
     y,
     width,
     height,
+    title: '',
     transparent: true,
     backgroundColor: '#00000000',
     frame: false,
+    thickFrame: false,
+    autoHideMenuBar: true,
     hasShadow: false,
     resizable: false,
     movable: false,
@@ -465,6 +468,7 @@ function createOverlayWindow() {
     }
   });
 
+  overlayWindow.setMenu(null);
   overlayWindow.setIgnoreMouseEvents(true, { forward: true });
   overlayWindow.setAlwaysOnTop(true, 'floating');
 
