@@ -213,11 +213,34 @@ function broadcastWindows() {
   }
 }
 
+function applyOverlayShape(width, height) {
+  if (!overlayWindow || overlayWindow.isDestroyed()) return;
+  try {
+    const w = Math.max(1, Math.round(width));
+    const h = Math.max(1, Math.round(height));
+    overlayWindow.setShape([{ x: 0, y: 0, width: w, height: h }]);
+  } catch {
+    // yoksay
+  }
+}
+
+function refreshOverlayFrame() {
+  if (!overlayWindow || overlayWindow.isDestroyed() || !overlayWindow.isVisible()) return;
+  const { width, height } = getPrimaryMetrics().overlayArea;
+  applyOverlayShape(width, height);
+  try {
+    overlayWindow.webContents.invalidate();
+  } catch {
+    // yoksay
+  }
+}
+
 function syncOverlayBounds() {
   if (!overlayWindow || overlayWindow.isDestroyed()) return;
   const metrics = getPrimaryMetrics();
   const { x, y, width, height } = metrics.overlayArea;
   overlayWindow.setBounds({ x, y, width, height });
+  applyOverlayShape(width, height);
   overlayWindow.webContents.send('display:metrics', metrics);
 }
 
@@ -475,8 +498,10 @@ function createOverlayWindow() {
     title: '',
     transparent: true,
     backgroundColor: '#00000000',
+    backgroundMaterial: 'none',
     frame: false,
     thickFrame: false,
+    roundedCorners: false,
     autoHideMenuBar: true,
     hasShadow: false,
     resizable: false,
@@ -498,10 +523,21 @@ function createOverlayWindow() {
 
   overlayWindow.setMenu(null);
   overlayWindow.setIgnoreMouseEvents(true, { forward: true });
+  applyOverlayShape(width, height);
+
+  // Windows 11'de sistem tepsisi menüsü kapanırken veya odak değişiminde üst beyaz şerit oluşmasını önle
+  if (typeof overlayWindow.hookWindowMessage === 'function') {
+    const onNcOrActivate = () => {
+      setTimeout(refreshOverlayFrame, 0);
+    };
+    overlayWindow.hookWindowMessage(0x0086, onNcOrActivate); // WM_NCACTIVATE
+    overlayWindow.hookWindowMessage(0x001C, onNcOrActivate); // WM_ACTIVATEAPP
+  }
 
   overlayWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
   overlayWindow.once('ready-to-show', () => {
+    applyOverlayShape(width, height);
     syncOverlayVisibility(true);
     broadcastState();
     broadcastWindows();
@@ -520,7 +556,7 @@ function createOverlayWindow() {
 }
 
 function buildTrayMenu() {
-  return Menu.buildFromTemplate([
+  const menu = Menu.buildFromTemplate([
     {
       label: '❄ Kış Masaüstü v1.1',
       enabled: false
@@ -677,6 +713,11 @@ function buildTrayMenu() {
       }
     }
   ]);
+  menu.on('menu-will-close', () => {
+    setTimeout(refreshOverlayFrame, 30);
+    setTimeout(refreshOverlayFrame, 140);
+  });
+  return menu;
 }
 
 function createTray() {

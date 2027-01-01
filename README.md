@@ -2,7 +2,7 @@
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6?style=flat-square&logo=windows)](https://github.com/zehratuncer/2027)
 [![Release](https://img.shields.io/badge/Download-Latest%20(.exe)-F59E0B?style=flat-square&logo=github)](https://github.com/zehratuncer/2027/releases/latest)
-[![Electron](https://img.shields.io/badge/Electron-35-47848F?style=flat-square&logo=electron)](https://www.electronjs.org/)
+[![Electron](https://img.shields.io/badge/Electron-45-47848F?style=flat-square&logo=electron)](https://www.electronjs.org/)
 [![.NET](https://img.shields.io/badge/.NET-10%20Win32%20%2F%20DWM-512BD4?style=flat-square&logo=dotnet)](https://dotnet.microsoft.com/)
 [![License](https://img.shields.io/badge/License-MIT-22C55E?style=flat-square)](./LICENSE)
 
@@ -47,7 +47,7 @@ Windows masaüstünüze doğrudan entegre olan, bilgisayarınızı normal şekil
 
 ### 🖥️ Windows Masaüstü Uyumluluğu
 - **Açık Uygulamalar Her Zaman Ön Planda:** Gerçek Windows Z-sırası (`Progman/WorkerW` hemen üzeri) ve `WindowFromPoint` koruması sayesinde Dosya Gezgini, tarayıcı, Başlat menüsü ve tüm pencereler her zaman ön planda kalır; açık pencerelerin içine tıkladığınızda arkadaki kardan adamlar etkilenmez, pencerenin üst kenarında kar birikmeye devam eder.
-- **Odak Çalmayan & Çerçevesiz Windows 11 Mimarisi:** `WS_EX_NOACTIVATE` + `DWMWA_NCRENDERING_POLICY (DWMNCRP_DISABLED)` ve 60 Hz Win32 etkileşim akışı ile pencere odağı çalmadan ve Windows 11 üst başlık şeridi oluşturmadan çalışır.
+- **Odak Çalmayan & Çerçevesiz Windows 11 Mimarisi:** Electron 45 + `WS_EX_NOACTIVATE` + `roundedCorners: false` + `setShape` ve 60 Hz Win32 etkileşim akışı ile pencere odağı çalmadan ve Windows 11 üst başlık şeridi oluşturmadan çalışır.
 - **Gizli Görev Çubuğu (`Auto-Hide Taskbar`) Desteği:** Farenizi en alta indirdiğinizde gizli görev çubuğunuz ve sistem tepsiniz sorunsuz açılır.
 - **Kalıcı Ayarlar & Otomatik Başlatma:** Kardan adam konumlarınız ve tercihleriniz kaydedilir; sistem tepsisinden **Windows Açılışında Otomatik Başlat** etkinleştirilebilir.
 
@@ -89,7 +89,7 @@ Windows masaüstünüze doğrudan entegre olan, bilgisayarınızı normal şekil
 ```
 
 **Kullanılan Teknolojiler:**
-- **Electron 35 + electron-builder** — Şeffaf çerçevesiz masaüstü overlay, sistem tepsisi ve bağımsız Windows `Portable.exe` / NSIS `Setup.exe` paketleme
+- **Electron 45 + electron-builder** — Şeffaf çerçevesiz masaüstü overlay, sistem tepsisi ve bağımsız Windows `Portable.exe` / NSIS `Setup.exe` paketleme
 - **HTML5 Canvas 2D (GPU) + CSS3** — 60 FPS parçacık ve kar motoru
 - **.NET 10 (C#, Self-Contained) + Win32 / DWM / OLEACC** — Gerçek zamanlı pencere kenarı, Z-sırası, masaüstü simgesi ve gizli görev çubuğu takibi
 - **Python (NumPy + Pillow)** — Ayrı 3B şapka katmanlı PBR kardan adam görsellerinin ve uygulama ikonunun üretimi
