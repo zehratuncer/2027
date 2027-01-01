@@ -28,8 +28,6 @@ internal static class Program
     private const uint SWP_NOACTIVATE = 0x0010;
     private const uint SWP_FRAMECHANGED = 0x0020;
 
-    private const int DWMWA_NCRENDERING_POLICY = 2;
-    private const int DWMNCRP_DISABLED = 1;
     private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
     private const int DWMWA_BORDER_COLOR = 34;
     private const int DWMWCP_DONOTROUND = 1;
@@ -400,8 +398,6 @@ internal static class Program
                 );
             }
 
-            int ncPolicy = DWMNCRP_DISABLED;
-            DwmSetWindowAttribute(hwnd, DWMWA_NCRENDERING_POLICY, ref ncPolicy, sizeof(int));
             int corner = DWMWCP_DONOTROUND;
             DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
             uint noBorder = DWMWA_COLOR_NONE;
