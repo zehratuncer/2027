@@ -1,7 +1,7 @@
 {
   "name": "winter-desktop-2027",
-  "version": "1.0.0",
-  "description": "Windows masaüstü için gerçekçi 2027 yılbaşı kar, kardan adam, geri sayım ve havai fişek overlay uygulaması",
+  "version": "1.1.0",
+  "description": "Windows masaüstü için gerçekçi kar yağışı, pencere/simge üstü kar birikmesi ve etkileşimli 3B kardan adamlar içeren kış temalı masaüstü overlay uygulaması",
   "author": "Zehra Tuncer",
   "main": "main.js",
   "scripts": {
@@ -18,8 +18,8 @@
     "windows",
     "overlay",
     "snow",
-    "new-year-2027",
-    "fireworks"
+    "winter-desktop",
+    "snowman"
   ],
   "license": "MIT",
   "devDependencies": {
@@ -28,7 +28,7 @@
   },
   "build": {
     "appId": "com.zehratuncer.winterdesktop2027",
-    "productName": "2027 Kış Masaüstü",
+    "productName": "Kış Masaüstü",
     "compression": "normal",
     "directories": {
       "output": "dist"
@@ -65,16 +65,16 @@
       ]
     },
     "portable": {
-      "artifactName": "2027-Kis-Masaustu-${version}-Portable.exe"
+      "artifactName": "Kis-Masaustu-${version}-Portable.exe"
     },
     "nsis": {
-      "artifactName": "2027-Kis-Masaustu-${version}-Setup.exe",
+      "artifactName": "Kis-Masaustu-${version}-Setup.exe",
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "2027 Kış Masaüstü",
+      "shortcutName": "Kış Masaüstü",
       "deleteAppDataOnUninstall": false
     }
   }

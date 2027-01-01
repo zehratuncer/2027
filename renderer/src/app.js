@@ -18,8 +18,6 @@
     snowmanWalkEnabled: true,
     snowballFightEnabled: true,
     desktopOnlyMode: true,
-    countdownVisible: true,
-    soundEnabled: true,
     showTrackerPreview: false
   };
 
@@ -31,13 +29,14 @@
     icons: [],
     iconDrag: null,
     cursor: null,
+    taskbar: null,
+    menuOpen: false,
     timestamp: 0
   };
 
   let viewport = { width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio || 1 };
   let toastTimer = null;
   let lastInteractive = false;
-  let lastNativeMouseMove = 0;
   let prevTrackerLeftDown = false;
   let prevTrackerRightDown = false;
   let lastSnowmanTap = { id: null, time: 0 };
@@ -45,39 +44,6 @@
   let frames = 0;
   let lastFpsTick = performance.now();
   let lastFrameTime = performance.now();
-
-  const fireworkAudio = new window.FireworkAudio();
-
-  const fireworks = new window.FireworksEngine({
-    width: viewport.width,
-    height: viewport.height,
-    audio: fireworkAudio
-  });
-
-  const countdown = new window.CountdownController({
-    width: viewport.width,
-    height: viewport.height,
-    audio: fireworkAudio,
-    onLayoutChange: (cdLayout) => {
-      if (window.winterAPI && window.winterAPI.saveLayout) {
-        window.winterAPI.saveLayout({ countdown: cdLayout });
-      }
-    },
-    onMidnightReached: () => {
-      fireworks.start();
-      snowdriftAndMen.setPartyDanceMode(true);
-      if (window.winterAPI && window.winterAPI.notifyCelebrationState) {
-        window.winterAPI.notifyCelebrationState(true);
-      }
-    },
-    onCelebrationEnded: () => {
-      fireworks.stop();
-      snowdriftAndMen.setPartyDanceMode(false);
-      if (window.winterAPI && window.winterAPI.notifyCelebrationState) {
-        window.winterAPI.notifyCelebrationState(false);
-      }
-    }
-  });
 
   const snowdriftAndMen = new window.SnowdriftAndMen({
     width: viewport.width,
@@ -103,13 +69,8 @@
     }
   });
 
-  function isCelebrationOverrideActive() {
-    return countdown.isCelebrating() || countdown.isInFinal10() || fireworks.isRunning();
-  }
-
   function isOverlayActive() {
     if (!state.visible) return false;
-    if (isCelebrationOverrideActive()) return true;
     if (state.desktopOnlyMode && trackerData.connected && !trackerData.desktopMode) {
       return false;
     }
@@ -126,7 +87,6 @@
     }
     document.body.classList.toggle('cursor-grab', next && cursor === 'grab');
     document.body.classList.toggle('cursor-grabbing', next && cursor === 'grabbing');
-    document.body.classList.toggle('cursor-nwse', next && cursor === 'nwse');
   }
 
   function resizeCanvas() {
@@ -143,8 +103,6 @@
 
     snowEngine.resize(width, height);
     snowdriftAndMen.resize(width, height);
-    fireworks.resize(width, height);
-    countdown.resizeViewport(width, height);
   }
 
   function showToast(message) {
@@ -166,8 +124,6 @@
     snowdriftAndMen.setEnabled(state.snowdriftEnabled);
     snowdriftAndMen.setWalkEnabled(state.snowmanWalkEnabled);
     snowdriftAndMen.setSnowballFightEnabled(state.snowballFightEnabled);
-    countdown.setVisible(state.countdownVisible && active);
-    fireworkAudio.setEnabled(state.soundEnabled);
 
     if (!active || !state.snowdriftEnabled) {
       setInteractiveState(false, 'default');
@@ -226,7 +182,7 @@
   }
 
   function isAnyOverlayDragging() {
-    return countdown.isInteracting() || snowdriftAndMen.isDragging();
+    return snowdriftAndMen.isDragging();
   }
 
   function isPointInTaskbar(px, py) {
@@ -259,7 +215,7 @@
       return;
     }
 
-    // Fare açık bir uygulamanın (Dosya Gezgini, tarayıcı, Başlat menüsü vb.) üzerindeyse arkadaki saat/kardan adamları etkileme!
+    // Fare açık bir uygulamanın (Dosya Gezgini, tarayıcı, Başlat menüsü vb.) üzerindeyse arkadaki kardan adamları etkileme!
     if (!isAnyOverlayDragging() && cursor.overDesktop === false) {
       setInteractiveState(false, 'default');
       return;
@@ -287,54 +243,34 @@
     }
 
     // 2) Sol tık basma başlangıcı (focusable=false iken Win32 60Hz imleç akışıyla anında yakala!)
-    if (leftPressed && !isAnyOverlayDragging()) {
-      const cdCursor = countdown.handlePointerDown(cursor.x, cursor.y);
-      if (cdCursor) {
-        setInteractiveState(true, cdCursor);
-        return;
-      }
-
-      if (state.snowdriftEnabled) {
-        const tappedSm = snowdriftAndMen.getSnowmanAt(cursor.x, cursor.y);
-        if (tappedSm) {
-          // Çift tıklama algılama (< 340ms aynı kardan adama) -> mutlu zıplama!
-          if (lastSnowmanTap.id === tappedSm.id && now - lastSnowmanTap.time < 340) {
-            lastSnowmanTap = { id: null, time: 0 };
-            snowdriftAndMen.triggerSnowmanHop(tappedSm.id);
-            setInteractiveState(true, 'grab');
-            return;
-          }
-          lastSnowmanTap = { id: tappedSm.id, time: now };
-        } else {
+    if (leftPressed && !isAnyOverlayDragging() && state.snowdriftEnabled) {
+      const tappedSm = snowdriftAndMen.getSnowmanAt(cursor.x, cursor.y);
+      if (tappedSm) {
+        // Çift tıklama algılama (< 340ms aynı kardan adama) -> mutlu zıplama!
+        if (lastSnowmanTap.id === tappedSm.id && now - lastSnowmanTap.time < 340) {
           lastSnowmanTap = { id: null, time: 0 };
-        }
-
-        const grabbed = snowdriftAndMen.handlePointerDown(
-          cursor.x,
-          cursor.y,
-          now,
-          trackerData.windows || []
-        );
-        if (grabbed) {
-          setInteractiveState(true, 'grabbing');
+          snowdriftAndMen.triggerSnowmanHop(tappedSm.id);
+          setInteractiveState(true, 'grab');
           return;
         }
-      }
-    }
-
-    // 3) Aktif sayaç taşıma/boyutlandırma devam ediyorsa
-    if (countdown.isInteracting()) {
-      if (leftReleased || !cursor.down) {
-        const res = countdown.handlePointerUp(cursor.x, cursor.y);
-        setInteractiveState(res.interactive, res.cursor);
+        lastSnowmanTap = { id: tappedSm.id, time: now };
       } else {
-        const res = countdown.handlePointerMove(cursor.x, cursor.y);
-        setInteractiveState(true, res.cursor);
+        lastSnowmanTap = { id: null, time: 0 };
       }
-      return;
+
+      const grabbed = snowdriftAndMen.handlePointerDown(
+        cursor.x,
+        cursor.y,
+        now,
+        trackerData.windows || []
+      );
+      if (grabbed) {
+        setInteractiveState(true, 'grabbing');
+        return;
+      }
     }
 
-    // 4) Aktif kardan adam / kartopu sürükleme devam ediyorsa
+    // 3) Aktif kardan adam / kartopu sürükleme devam ediyorsa
     if (snowdriftAndMen.isDragging()) {
       if (leftReleased || !cursor.down) {
         const res = snowdriftAndMen.handlePointerUp(cursor.x, cursor.y, trackerData.windows || []);
@@ -352,13 +288,7 @@
       return;
     }
 
-    // 5) Hover kontrolü: önce geri sayım sayacı, sonra kardan adam/kartopu/kar birikintisi
-    const cdRes = countdown.handlePointerMove(cursor.x, cursor.y);
-    if (cdRes.interactive) {
-      setInteractiveState(true, cdRes.cursor);
-      return;
-    }
-
+    // 4) Hover kontrolü: kardan adam, kartopu veya kar birikintisi
     if (state.snowdriftEnabled) {
       const res = snowdriftAndMen.handlePointerMove(
         cursor.x,
@@ -373,15 +303,6 @@
   }
 
   function setupPointerInteractions() {
-    // focusable=false iken sol/sağ tıklama ve sürükleme WindowTracker 60Hz akışından yönetilir;
-    // wheel (fare tekerleği ile sayaç boyutlandırma) doğrudan dinlenir
-    window.addEventListener('wheel', (e) => {
-      if (!isOverlayActive()) return;
-      if (countdown.handleWheel(e.clientX, e.clientY, e.deltaY)) {
-        e.preventDefault();
-      }
-    }, { passive: false });
-
     window.addEventListener('contextmenu', (e) => {
       e.preventDefault();
     });
@@ -391,9 +312,6 @@
     const dt = (now - lastFrameTime) / 1000;
     lastFrameTime = now;
 
-    // 1 Ocak 2027 saat kontrolü her zaman çalışır (gece yarısı otomatik tetiklenme için)
-    countdown.update(Date.now());
-
     if (!isOverlayActive()) {
       ctx.clearRect(0, 0, viewport.width, viewport.height);
       requestAnimationFrame(render);
@@ -401,31 +319,22 @@
     }
 
     snowEngine.update(dt);
-    fireworks.update(dt);
-
-    // Havai fişek patlamalarının sıcak kırmızı/altın ışığını alt kar örtüsüne ve kardan adamlara yansıt!
-    const flash = fireworks.getAmbientFlash();
-    snowdriftAndMen.setAmbientFlash(flash.r, flash.g, flash.b, flash.intensity);
     snowdriftAndMen.update(dt, trackerData.windows || []);
 
     ctx.clearRect(0, 0, viewport.width, viewport.height);
 
-    // Katmanlı çizim sırası:
+    // Katmanlı kış sahnesi çizim sırası:
     // 1. Uzak arka kar taneleri
-    // 2. Gece yarısı kırmızı-altın havai fişekleri ve aydınlatmalı duman bulutları
-    // 3. Masaüstü simge karı
-    // 4. Alt canlı kar birikintisi, sürüklenebilir 3B kardan adamlar ve kartopları
-    // 5. Açık pencere üstü kar
-    // 6. Orta & ön bokeh kar taneleri
-    // 7. 2027 yazısı etrafındaki parıltı kıvılcımları + Debug
+    // 2. Masaüstü simge karı
+    // 3. Alt canlı kar birikintisi, sürüklenebilir 3B kardan adamlar ve kartopları
+    // 4. Açık pencere üstü kar
+    // 5. Orta & ön bokeh kar taneleri + Debug
     snowEngine.drawBackgroundSnow(ctx);
-    fireworks.draw(ctx);
     snowEngine.drawDesktopIconSnowCaps(ctx);
     snowdriftAndMen.draw(ctx);
     snowEngine.drawWindowSnowCaps(ctx);
     snowEngine.drawMidgroundSnow(ctx);
     snowEngine.drawForegroundSnow(ctx);
-    countdown.drawCelebrationSparkles(ctx, viewport.width, viewport.height, now * 0.001);
     drawTrackerDebugOverlay();
 
     frames += 1;
@@ -451,13 +360,8 @@
       ]);
 
       state = { ...state, ...initial.state };
-      if (initial.layout) {
-        if (initial.layout.countdown) {
-          countdown.applySavedLayout(initial.layout.countdown);
-        }
-        if (initial.layout.snowmen) {
-          snowdriftAndMen.applySavedSnowmen(initial.layout.snowmen);
-        }
+      if (initial.layout && initial.layout.snowmen) {
+        snowdriftAndMen.applySavedSnowmen(initial.layout.snowmen);
       }
       trackerData = initialWindows || trackerData;
       snowEngine.updateSceneTargets(trackerData.windows, trackerData.icons, trackerData.iconDrag, performance.now());
@@ -489,21 +393,6 @@
         } else if (action.type === 'reset-snowmen') {
           snowdriftAndMen.resetSnowmen();
           showToast('⛄ Kardan adamlar başlangıç konumuna alındı!');
-        } else if (action.type === 'reset-countdown') {
-          countdown.resetPositionAndScale();
-          showToast('⏱ Geri sayım sayacı merkeze ve varsayılan boyuta alındı!');
-        } else if (action.type === 'test-celebration') {
-          countdown.startTestCelebration(45_000);
-          applyState();
-        } else if (action.type === 'test-final10') {
-          countdown.startTestFinal10();
-          applyState();
-        } else if (action.type === 'real-final10') {
-          countdown.triggerRealFinal10();
-          applyState();
-        } else if (action.type === 'real-midnight') {
-          countdown.triggerRealMidnight();
-          applyState();
         } else if (action.type === 'snowman-cmd') {
           const result = snowdriftAndMen.executeSnowmanCommand(action.id, action.cmd, action);
           if (result === 'deleted') {
@@ -531,11 +420,6 @@
           } else if (result === 'walk-on') {
             showToast('🚶 Bu kardan adam artık gezinebilir.');
           }
-        } else if (action.type === 'stop-celebration') {
-          countdown.stopCelebration();
-          fireworks.clear();
-          applyState();
-          showToast('⏹ Kutlama önizlemesi durduruldu.');
         }
       });
     } else {
@@ -543,10 +427,6 @@
     }
 
     lastFrameTime = performance.now();
-    // Pencere gizliyken bile 1 Ocak 2027 00:00:00 anını kaçırmamak için 250ms saat kontrolü
-    setInterval(() => {
-      countdown.update(Date.now());
-    }, 250);
     requestAnimationFrame(render);
   }
 
